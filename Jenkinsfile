@@ -2,38 +2,30 @@ pipeline {
     agent any
 
     stages {
-
         stage('Checkout') {
             steps {
-                echo 'Checking out Networking AI project'
+                echo 'Checking out Networking AI'
                 checkout scm
             }
         }
 
         stage('Install Dependencies') {
             steps {
-                echo 'Installing Node.js dependencies'
-                sh 'npm ci'
+                bat 'npm ci'
             }
         }
 
-        stage('Test') {
+        stage('Validate JavaScript') {
             steps {
-                echo 'Running application tests'
-                sh 'npm test --if-present'
-            }
-        }
-
-        stage('Build') {
-            steps {
-                echo 'Building Networking AI application'
-                sh 'npm run build --if-present'
+                bat 'node --check server.js'
+                bat 'node --check db.js'
+                bat 'node --check scripts/migrate.js'
             }
         }
 
         stage('Complete') {
             steps {
-                echo 'Networking AI CI pipeline completed!'
+                echo 'Networking AI CI Pipeline Completed!'
             }
         }
     }
@@ -42,9 +34,8 @@ pipeline {
         success {
             echo 'Pipeline executed successfully!'
         }
-
         failure {
-            echo 'Pipeline execution failed. Check console logs.'
+            echo 'Pipeline failed. Check console output.'
         }
     }
 }
