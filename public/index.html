@@ -1,24 +1,41 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="description" content="Networking Intelligence â€“ analyse senior talent in your professional network.">
-    <title>Networking Intelligence</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%231d4ed8%22/><circle cx=%2210%22 cy=%2216%22 r=%223%22 fill=%22white%22/><circle cx=%2222%22 cy=%2210%22 r=%223%22 fill=%22white%22/><circle cx=%2222%22 cy=%2222%22 r=%223%22 fill=%22white%22/></svg>">
-    <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-    <link rel="stylesheet" href="/css/style.css"></head><body>
-    <div class="app">
-      <aside class="side"><div class="brand"><span class="mark" id="mark"></span><span>Networking<br>Intelligence</span></div><nav id="nav"></nav>
-        <p class="foot">Experience marked * is estimated from job titles. Add a YOE column to your CSV for exact values.</p></aside>
-      <div class="content">
-        <header class="top"><div class="brand m"><span class="mark" id="mark2"></span><span>Networking Intelligence</span></div>
-          <label class="gs"><span id="sicon"></span><input id="gs" type="search" placeholder="Search people, companies, rolesâ€¦" aria-label="Search"></label>
-          <button class="icon-btn" id="theme" aria-label="Toggle theme"></button></header>
-        <main id="view"></main>
-      </div>
-      <nav class="tabbar" id="tabs"></nav>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Networking Intelligence</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/extra.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="brand"><span class="mark" id="mark"></span><span>Networking<br>Intelligence</span></div>
+      <nav id="nav" aria-label="Main"></nav>
+      <p class="foot">Your data stays in your own database. Messages are drafts only; you review and send them yourself.</p>
+    </aside>
+
+    <div class="content">
+      <header class="top">
+        <div class="brand m"><span class="mark" id="mark2"></span><span>Networking Intelligence</span></div>
+        <label class="gs"><span id="sicon"></span><input id="gs" type="search" placeholder="Search people, companies, roles…" aria-label="Search"></label>
+        <button class="icon-btn" id="theme" aria-label="Toggle theme"></button>
+      </header>
+      <main id="view"></main>
     </div>
-    <div id="toast" role="status"></div>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-    <script src="/js/app.js"></script>
-<script src="/js/referral.js"></script></body></html>
+  </div>
+
+  <nav class="tabbar" id="tabs" aria-label="Tabs"></nav>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Libraries (app.js needs Chart and Papa) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+
+  <!-- App scripts: order matters, ai-features.js must be last -->
+  <script src="js/app.js"></script>
+  <script src="js/referral.js"></script>
+  <script src="js/best.js"></script>
+  <script src="js/ai-features.js"></script>
+</body>
+</html>

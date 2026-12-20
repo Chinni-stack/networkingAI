@@ -85,7 +85,8 @@ async function dashboard() {
 }
 
 async function directory({ starred = 0, company = '', head = '', title = 'People' } = {}) {
-  const S = { page: 1, q: '', band: '', domain: '', ai: 0, product: 0, sort: 'yoe', ...PRE }; PRE = {};
+  // has_email and since are part of the default state so the filters never send "undefined" to the server
+  const S = { page: 1, q: '', band: '', domain: '', ai: 0, product: 0, has_email: 0, since: '', sort: 'yoe', ...PRE }; PRE = {};
   let V = localStorage.pv || 'cards'; const meta = await api('/meta'), B = ['', ...BANDS];
   view().innerHTML = `${head}<div class="hero"><div><h1>${company ? 'Team members' : title}</h1><p class="sub" id="cnt"></p></div>
     <div class="row"><div class="seg"><button data-v="cards" aria-label="Card view">${I.grid}</button><button data-v="table" aria-label="Table view">${I.list}</button></div><button class="btn" id="exp">${I.download}Export CSV</button></div></div>
@@ -93,7 +94,7 @@ async function directory({ starred = 0, company = '', head = '', title = 'People
     <select id="b" aria-label="Experience">${B.map(b => `<option value="${esc(b)}" ${S.band === b ? 'selected' : ''}>${b ? b + ' yrs' : 'All experience'}</option>`).join('')}</select>
     <select id="d" aria-label="Domain"><option value="">All domains</option>${meta.domains.map(d => `<option ${S.domain === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>
     <select id="s" aria-label="Sort">${[['yoe', 'Most experienced'], ['recent', 'Recently connected'], ['name', 'Name A–Z'], ['company', 'Company A–Z']].map(([v, l]) => `<option value="${v}" ${S.sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <button class="chip ${S.ai ? 'on' : ''}" id="ai">AI only</button><button class="chip ${S.product ? 'on' : ''}"    id="pr">Product</button><button class="chip ${S.has_email ? 'on' : ''}" id="em">Has email</button><select id="sn" aria-label="Connected since"><option value="">Any time</option>${[2025, 2024, 2022, 2020].map(y => `<option value="${y}" ${S.since == y ? 'selected' : ''}>Since ${y}</option>`).join('')}</select></div>
+    <button class="chip ${S.ai ? 'on' : ''}" id="ai">AI only</button><button class="chip ${S.product ? 'on' : ''}" id="pr">Product</button><button class="chip ${S.has_email ? 'on' : ''}" id="em">Has email</button><select id="sn" aria-label="Connected since"><option value="">Any time</option>${[2025, 2024, 2022, 2020].map(y => `<option value="${y}" ${S.since == y ? 'selected' : ''}>Since ${y}</option>`).join('')}</select></div>
     <div id="list"></div><div class="pager" id="pager"></div>`;
   const qs = () => new URLSearchParams({ ...S, starred: starred ? 1 : '', company }).toString(), segs = () => $$('.seg button').forEach(b => b.classList.toggle('on', b.dataset.v === V));
   const load = async () => {
@@ -106,8 +107,10 @@ async function directory({ starred = 0, company = '', head = '', title = 'People
     if (d.pages > 1) { $('#pv').onclick = () => { S.page--; load(); scrollTo(0, 0); }; $('#nx').onclick = () => { S.page++; load(); scrollTo(0, 0); }; }
   };
   let t; $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { S.q = e.target.value; S.page = 1; load(); }, 300); };
-  [['b', 'band'], ['d', 'domain'], ['s', 'sort']].forEach(([id, k]) => $('#' + id).onchange = e => { S[k] = e.target.value; S.page = 1; load(); });
-  [['ai', 'ai'], ['pr', 'product']].forEach(([id, k]) => $('#' + id).onclick = e => { S[k] = S[k] ? 0 : 1; e.currentTarget.classList.toggle('on'); S.page = 1; load(); });
+  // FIX: 'sn' (Connected since) was missing here, so the dropdown did nothing
+  [['b', 'band'], ['d', 'domain'], ['s', 'sort'], ['sn', 'since']].forEach(([id, k]) => $('#' + id).onchange = e => { S[k] = e.target.value; S.page = 1; load(); });
+  // FIX: 'em' (Has email) was missing here, so the chip did nothing
+  [['ai', 'ai'], ['pr', 'product'], ['em', 'has_email']].forEach(([id, k]) => $('#' + id).onclick = e => { S[k] = S[k] ? 0 : 1; e.currentTarget.classList.toggle('on'); S.page = 1; load(); });
   $$('.seg button').forEach(b => b.onclick = () => { V = localStorage.pv = b.dataset.v; load(); });
   $('#exp').onclick = () => location.href = '/api/export.csv?' + qs();
   view().reload = load; await load();
