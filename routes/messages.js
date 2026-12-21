@@ -3,6 +3,7 @@
 // Round 2: /ask /gaps /person-brief /outreach-plan /compare-companies /interview-prep /tag-audit /check /jd-match.
 // Round 3: /roles-radar /news-digest /intro-request /campaign /occasion /call-notes /comments /explain-chart /chart-data
 //          /career-paths /company-types /concentration /cover-letter /resume-tailor /resume-analyze.
+// Features (routes/features.js): /followups* /reply-analyze /jobs-rank /assistant /smart-search* /people-lookup.
 // Env (all optional): AI_RATE_LIMIT (requests per minute per IP, default 30), AI_PRIVACY=1 (send first names only in people lists).
 const crypto = require('crypto');
 const router = require('express').Router(), db = require('../db');
@@ -843,5 +844,8 @@ Reply with JSON only: [{"id": <number>, "reason": "<sentence>"}]`;
     fixes, strengths: list(r.strengths, 5, 220), roles, companies
   });
 }));
+
+// Follow-up tracker, reply analyzer, job ranking, chat assistant and smart search (see routes/features.js).
+require('./features')(router, { db, ai, json, obj, clip, list, num, int, safeUrl, wrap, bad, nm, line, UNTRUSTED, rank, draftsFor, keywordsOf, buildWhere, cleanFilters, domainList, BANDS, TONES, textOut });
 
 module.exports = router;
