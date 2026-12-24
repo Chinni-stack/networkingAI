@@ -849,4 +849,5 @@ Reply with JSON only: [{"id": <number>, "reason": "<sentence>"}]`;
 require('./features')(router, { db, ai, json, obj, clip, list, num, int, safeUrl, wrap, bad, nm, line, UNTRUSTED, rank, draftsFor, keywordsOf, buildWhere, cleanFilters, domainList, BANDS, TONES, textOut });
 require('./talent')(router, { db, ai, obj, clip, list, int, safeUrl, wrap, bad, line, UNTRUSTED });
 require('./hr')(router, { db, ai, obj, clip, int, safeUrl, wrap, bad, line, UNTRUSTED });
+require('./linkedin')(router, { ai, obj, clip, wrap, bad });
 module.exports = router;

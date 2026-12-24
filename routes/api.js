@@ -21,12 +21,20 @@ router.post('/import', h(async (q, s) => {
   const k = f => rows.map(f), c = await db.connect();
   try {
     await c.query('BEGIN');
-    const kept = (await c.query("SELECT url FROM connections WHERE starred AND url<>''")).rows.map(o => o.url);
+    await c.query('LOCK TABLE connections IN EXCLUSIVE MODE'); // one import at a time
+    // Keep a copy of the current rows, one per URL, before replacing them.
+    await c.query(`CREATE TEMP TABLE old_rows ON COMMIT DROP AS
+      SELECT DISTINCT ON (url) * FROM connections WHERE url<>'' ORDER BY url, (company<>'' OR position<>'') DESC`);
     await c.query('TRUNCATE connections RESTART IDENTITY');
     await c.query(`INSERT INTO connections(name,url,email,company,position,connected_on,yoe,yoe_source,band,domain,is_ai,is_product)
       SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::date[],$7::numeric[],$8::text[],$9::text[],$10::text[],$11::bool[],$12::bool[])`,
       [k(x => x.name), k(x => x.url), k(x => x.email), k(x => x.company), k(x => x.position), k(x => x.on), k(x => x.yoe), k(x => x.src), k(x => x.band), k(x => x.domain), k(x => x.ai), k(x => x.prod)]);
-    if (kept.length) await c.query('UPDATE connections SET starred=true WHERE url = ANY($1)', [kept]);
+    // Restore company details when the new file has none.
+    await c.query(`UPDATE connections n SET company=o.company, position=o.position, yoe=o.yoe, yoe_source=o.yoe_source,
+      band=o.band, domain=o.domain, is_ai=o.is_ai, is_product=o.is_product
+      FROM old_rows o WHERE n.url=o.url AND COALESCE(n.company,'')='' AND COALESCE(n.position,'')=''`);
+    await c.query(`UPDATE connections n SET email=COALESCE(NULLIF(n.email,''), o.email, ''), starred=COALESCE(o.starred, false)
+      FROM old_rows o WHERE n.url=o.url`);
     await c.query('COMMIT');
   } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
   s.json({ imported: rows.length });
