@@ -9,9 +9,42 @@
   const SENT = 'sent';
   const HIST = 'hist_';
   const LAST = 'last_';
+  const PAGE_SIZE = 5;
 
   const watchers = new Map();
   const stopAllWatchers = () => { watchers.forEach(t => clearInterval(t)); watchers.clear(); };
+
+  // Prompt modes
+  const MODES = {
+    referral: {
+      label: 'Job Referral',
+      icon: '🤝',
+      hint: 'Ask for a referral to a specific role',
+      defaultTarget: 'e.g. AI Engineer at Google',
+      defaultAbout: 'e.g. Software engineer with 2 years of experience building ML features in Python...'
+    },
+    roadmap: {
+      label: 'AI Roadmap',
+      icon: '🗺️',
+      hint: 'Ask for advice on a career/learning roadmap',
+      defaultTarget: 'e.g. Become an AI Engineer in 6 months',
+      defaultAbout: 'e.g. I know Python basics and want to move into AI...'
+    },
+    guidance: {
+      label: 'AI Guidance',
+      icon: '🧭',
+      hint: 'Ask for mentorship or guidance in your field',
+      defaultTarget: 'e.g. Guidance on transitioning to AI from web dev',
+      defaultAbout: 'e.g. I have 3 years in web development and want AI guidance...'
+    },
+    demo: {
+      label: 'Demo of Product',
+      icon: '🎬',
+      hint: 'Ask for a product demo or walkthrough',
+      defaultTarget: 'e.g. Demo of your AI analytics platform',
+      defaultAbout: 'e.g. I am evaluating tools for my team and would love a quick demo...'
+    }
+  };
 
   document.head.insertAdjacentHTML('beforeend', `<style>
     .rf-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -28,6 +61,18 @@
     .rf-status{font-size:12px;color:var(--mut)}
     .rf-banner{margin-top:10px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:13px}
     .rf-banner.warn{border-color:#d97706}
+    .rf-modes{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+    .rf-mode{display:flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);cursor:pointer;font-size:12.5px;font-weight:600;color:var(--mut);transition:all .15s}
+    .rf-mode:hover{border-color:var(--pri)}
+    .rf-mode.active{border-color:var(--pri);background:var(--pri);color:#fff}
+    .rf-mode .ic{font-size:14px}
+    .rf-pager{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:16px;flex-wrap:wrap}
+    .rf-pager button{min-width:34px;padding:6px 10px;font-size:12.5px}
+    .rf-pager button.active{background:var(--pri);color:#fff;border-color:var(--pri)}
+    .rf-pager .info{font-size:12px;color:var(--mut);margin-right:8px}
+    .rf-mode-hint{font-size:12px;color:var(--mut);margin:-4px 0 10px}
+    .rf-bulk{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+    .rf-bulk .sub{margin-right:auto}
     @media(max-width:700px){.rf-grid{grid-template-columns:1fr}}
   </style>`);
 
@@ -50,35 +95,37 @@
     const autoSend = L('autosend') === '1';
     const autoChat = L('autochat') === '1';
     const rows = d.rows || [];
+    let mode = L('mode') || 'referral';
+    if (!MODES[mode]) mode = 'referral';
+    let page = 1;
 
-    view().innerHTML = `<div class="hero"><div><h1>Referral messages</h1><p class="sub">AI drafts for your shortlisted people (up to 10). Review each one and send it on LinkedIn.</p></div></div>
+    view().innerHTML = `<div class="hero"><div><h1>Referral messages</h1><p class="sub">AI drafts for your shortlisted people (up to 10). Pick a prompt mode, review each draft, and send it on LinkedIn.</p></div></div>
       ${!rows.length ? `<div class="card empty">No one shortlisted yet.<br><br><a class="btn pri" href="#/people">Go to People and star some</a></div>` : `
-      <div class="card"><div class="rf-grid">
-        <label>Your name<input id="rn" value="${esc(L('name'))}"></label>
-        <label>Role you want a referral for<input id="rt" value="${esc(L('target'))}" placeholder="e.g. AI Engineer at Google"></label>
-        <label class="rf-w">About you (1-3 lines, facts only)<textarea id="ra" rows="3" placeholder="e.g. Software engineer with 2 years of experience building ML features in Python...">${esc(L('about'))}</textarea></label>
-        <label>Tone<select id="rtone">${[['friendly', 'Friendly'], ['formal', 'Formal'], ['direct', 'Short and direct']].map(([v, l]) => `<option value="${v}" ${L('tone') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        <div style="display:flex;align-items:flex-end;gap:8px"><button class="btn pri" id="rgo">Generate drafts</button><button class="btn" id="rsendall" ${configured ? '' : 'disabled'}>Send all via LinkedIn</button></div>
+      <div class="card">
+        <div class="rf-modes" id="rfModes">
+          ${Object.entries(MODES).map(([k, m]) => `<button type="button" class="rf-mode ${k === mode ? 'active' : ''}" data-mode="${k}"><span class="ic">${m.icon}</span>${m.label}</button>`).join('')}
+        </div>
+        <div class="rf-mode-hint" id="rfModeHint"></div>
+        <div class="rf-grid">
+          <label>Your name<input id="rn" value="${esc(L('name'))}"></label>
+          <label>Target / Goal<input id="rt" value="${esc(L('target'))}"></label>
+          <label class="rf-w">About you (1-3 lines, facts only)<textarea id="ra" rows="3">${esc(L('about'))}</textarea></label>
+          <label>Tone<select id="rtone">${[['friendly', 'Friendly'], ['formal', 'Formal'], ['direct', 'Short and direct']].map(([v, l]) => `<option value="${v}" ${L('tone') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <div style="display:flex;align-items:flex-end;gap:8px"><button class="btn pri" id="rgo">Generate drafts</button><button class="btn" id="rsendall" ${configured ? '' : 'disabled'}>Send all via LinkedIn</button></div>
+        </div>
+        <div class="rf-flag">
+          <label><input type="checkbox" id="rf-autosend" ${autoSend ? 'checked' : ''} ${configured ? '' : 'disabled'}> Auto-send when drafts are ready</label>
+          <label><input type="checkbox" id="rf-autochat" ${autoChat ? 'checked' : ''} ${configured ? '' : 'disabled'}> Auto-reply to responses</label>
+        </div>
+        ${configured ? '' : `<div class="rf-banner warn">LinkedIn sending is not configured on the server. Set UNIPILE_DSN, UNIPILE_ACCESS_TOKEN and UNIPILE_ACCOUNT_ID in <code>.env</code>, then restart the server. Copy + open profile still works.</div>`}
       </div>
-      <div class="rf-flag">
-        <label><input type="checkbox" id="rf-autosend" ${autoSend ? 'checked' : ''} ${configured ? '' : 'disabled'}> Auto-send when drafts are ready</label>
-        <label><input type="checkbox" id="rf-autochat" ${autoChat ? 'checked' : ''} ${configured ? '' : 'disabled'}> Auto-reply to responses</label>
+      <div class="rf-bulk">
+        <span class="sub" id="rfCount"></span>
+        <button class="btn sm" id="rfPrev">← Prev</button>
+        <button class="btn sm" id="rfNext">Next →</button>
       </div>
-      ${configured ? '' : `<div class="rf-banner warn">LinkedIn sending is not configured on the server. Set UNIPILE_DSN, UNIPILE_ACCESS_TOKEN and UNIPILE_ACCOUNT_ID in <code>.env</code>, then restart the server. Copy + open profile still works.</div>`}
-      </div>
-      <div class="rf-list" id="rl">${rows.map(x => `<div class="card rf" data-id="${x.id}">
-        <div class="pt"><div class="pi"><b>${esc(x.name)}</b><small>${esc(x.position) || '-'} | ${esc(x.company) || '-'}</small></div><span class="tag">${esc(x.band)} yrs</span></div>
-        <textarea rows="7" placeholder="Click Generate drafts to write this message...">${esc(drafts[x.id] || '')}</textarea>
-        <div class="acts">
-          <button class="btn sm" data-rshort>Make shorter</button>
-          <button class="btn sm" data-rimprove>✨ Improve</button>
-          <button class="btn sm" data-rcheck>Check draft</button>
-          <button class="btn sm" data-rcopy>${I.copy || ''}Copy message</button>
-          ${x.url ? `<a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${I.link || ''}Open profile</a>` : ''}
-          <button class="btn sm" data-rsend ${configured ? '' : 'disabled'}>Send via LinkedIn</button>
-          <span class="sub" data-cnt></span>
-          <span class="rf-status" data-rstat></span>
-        </div></div>`).join('')}</div>`}`;
+      <div class="rf-list" id="rl"></div>
+      <div class="rf-pager" id="rfPager"></div>`}`;
 
     if (!rows.length) return;
 
@@ -101,20 +148,91 @@
       if (ta) count(ta);
     };
 
-    $$('#rl textarea').forEach(ta => {
-      count(ta);
-      ta.oninput = () => {
-        count(ta);
-        const id = ta.closest('.rf').dataset.id;
-        drafts[id] = ta.value;
-        saveJ(DRAFTS, drafts);
-      };
-    });
-
-    const renderSent = () => {
-      rows.forEach(x => { if (sent[x.id]) setStat(x.id, '✓ Sent on LinkedIn'); });
+    // ============ Mode handling ============
+    const applyMode = (m) => {
+      mode = m;
+      S('mode', m);
+      $$('#rfModes .rf-mode').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+      const meta = MODES[m];
+      $('#rfModeHint').textContent = `${meta.icon} ${meta.hint}`;
+      const rt = $('#rt');
+      const ra = $('#ra');
+      if (rt && !rt.value.trim()) rt.placeholder = meta.defaultTarget;
+      if (ra && !ra.value.trim()) ra.placeholder = meta.defaultAbout;
+      // Update placeholders always to reflect mode
+      if (rt) rt.placeholder = meta.defaultTarget;
+      if (ra) ra.placeholder = meta.defaultAbout;
     };
-    renderSent();
+
+    $('#rfModes').onclick = e => {
+      const btn = e.target.closest('.rf-mode');
+      if (!btn) return;
+      applyMode(btn.dataset.mode);
+    };
+    applyMode(mode);
+
+    // ============ Render rows with pagination ============
+    const totalPages = () => Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+
+    const renderRows = () => {
+      const start = (page - 1) * PAGE_SIZE;
+      const slice = rows.slice(start, start + PAGE_SIZE);
+      const rl = $('#rl');
+      rl.innerHTML = slice.map(x => `<div class="card rf" data-id="${x.id}">
+        <div class="pt"><div class="pi"><b>${esc(x.name)}</b><small>${esc(x.position) || '-'} | ${esc(x.company) || '-'}</small></div><span class="tag">${esc(x.band)} yrs</span></div>
+        <textarea rows="7" placeholder="Click Generate drafts to write this message...">${esc(drafts[x.id] || '')}</textarea>
+        <div class="acts">
+          <button class="btn sm" data-rshort>Make shorter</button>
+          <button class="btn sm" data-rimprove>✨ Improve</button>
+          <button class="btn sm" data-rcheck>Check draft</button>
+          <button class="btn sm" data-rcopy>${I.copy || ''}Copy message</button>
+          ${x.url ? `<a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${I.link || ''}Open profile</a>` : ''}
+          <button class="btn sm" data-rsend ${configured ? '' : 'disabled'}>Send via LinkedIn</button>
+          <span class="sub" data-cnt></span>
+          <span class="rf-status" data-rstat></span>
+        </div></div>`).join('');
+
+      // Wire textarea events for newly rendered rows
+      $$('#rl textarea').forEach(ta => {
+        count(ta);
+        ta.oninput = () => {
+          count(ta);
+          const id = ta.closest('.rf').dataset.id;
+          drafts[id] = ta.value;
+          saveJ(DRAFTS, drafts);
+        };
+      });
+
+      // Restore sent status
+      rows.forEach(x => { if (sent[x.id]) setStat(x.id, '✓ Sent on LinkedIn'); });
+
+      // Update pagination UI
+      const tp = totalPages();
+      $('#rfPager').innerHTML = `
+        <span class="info">Page ${page} of ${tp} · ${rows.length} people</span>
+        <button class="btn sm" id="rfFirst" ${page === 1 ? 'disabled' : ''}>« First</button>
+        <button class="btn sm" id="rfPrevPage" ${page === 1 ? 'disabled' : ''}>‹ Prev</button>
+        ${Array.from({ length: tp }, (_, i) => i + 1).map(p => `<button class="btn sm ${p === page ? 'active' : ''}" data-page="${p}">${p}</button>`).join('')}
+        <button class="btn sm" id="rfNextPage" ${page === tp ? 'disabled' : ''}>Next ›</button>
+        <button class="btn sm" id="rfLast" ${page === tp ? 'disabled' : ''}>Last »</button>`;
+      $('#rfCount').textContent = `Showing ${slice.length} of ${rows.length} people`;
+
+      // Pagination events
+      const goto = p => { page = Math.min(tp, Math.max(1, p)); renderRows(); };
+      $('#rfFirst').onclick = () => goto(1);
+      $('#rfPrevPage').onclick = () => goto(page - 1);
+      $('#rfNextPage').onclick = () => goto(page + 1);
+      $('#rfLast').onclick = () => goto(tp);
+      $$('#rfPager button[data-page]').forEach(b => b.onclick = () => goto(Number(b.dataset.page)));
+
+      // Top prev/next
+      $('#rfPrev').onclick = () => goto(page - 1);
+      $('#rfNext').onclick = () => goto(page + 1);
+      $('#rfPrev').disabled = page === 1;
+      $('#rfNext').disabled = page === tp;
+    };
+
+    renderRows();
 
     // ============ Send helpers ============
     const sendOne = async (x) => {
@@ -288,6 +406,7 @@
       const tone = $('#rtone').value;
       Object.entries(f).forEach(([k, v]) => S(k, v));
       S('tone', tone);
+      S('mode', mode);
 
       const btn = $('#rgo');
       btn.disabled = true;
@@ -296,7 +415,7 @@
         const r = await api('/messages/draft', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ids: rows.map(x => x.id), sender: f, tone }),
+          body: JSON.stringify({ ids: rows.map(x => x.id), sender: f, tone, mode }),
         });
         (r.drafts || []).forEach(m => {
           const ta = taEl(m.id);
