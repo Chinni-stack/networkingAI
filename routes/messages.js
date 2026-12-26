@@ -87,21 +87,59 @@ router.use((q, s, next) => {
 });
 
 /* ---------- model call with cache ---------- */
+/* ---------- model call with cache ---------- */
 const CACHE = new Map();
 async function callModel(system, user, max) {
-  const { ANTHROPIC_API_KEY: ak, GROQ_API_KEY: gk } = process.env, signal = AbortSignal.timeout(90000);
+  const { ANTHROPIC_API_KEY: ak, GROQ_API_KEY: gk } = process.env,
+        signal = AbortSignal.timeout(90000);
+
+  // Only force JSON mode when the prompt actually asks for JSON.
+  // OpenAI / Groq reject requests with response_format=json_object
+  // unless the word "json" appears in the messages.
+  const wantsJson = /json/i.test(String(system || '') + ' ' + String(user || ''));
+
   if (ak) {
-    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-api-key': ak, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-20250514', max_tokens: max, system, messages: [{ role: 'user', content: user }] }) });
-    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || 'Anthropic error');
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST', signal,
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': ak,
+        'anthropic-version': '2023-06-01'
+      },
+      body: JSON.stringify({
+        model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-20250514',
+        max_tokens: max,
+        system,
+        messages: [{ role: 'user', content: user }]
+      })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || 'Anthropic error');
     return (j.content || []).map(b => b.text || '').join('');
   }
+
   if (gk) {
-    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', { method: 'POST', signal, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + gk },
-      body: JSON.stringify({ model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b', max_tokens: max, temperature: .5, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) });
-    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || 'Groq error');
+    const payload = {
+      model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+      max_tokens: max,
+      temperature: .5,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user',   content: user }
+      ]
+    };
+    if (wantsJson) payload.response_format = { type: 'json_object' };
+
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST', signal,
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + gk },
+      body: JSON.stringify(payload)
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || 'Groq error');
     return j.choices?.[0]?.message?.content || '';
   }
+
   throw new Error('Set ANTHROPIC_API_KEY or GROQ_API_KEY on the server.');
 }
 async function ai(system, user, max = 2500, cache = false) {
@@ -111,7 +149,6 @@ async function ai(system, user, max = 2500, cache = false) {
   if (key && v) { if (CACHE.size >= 200) CACHE.delete(CACHE.keys().next().value); CACHE.set(key, { v, t: Date.now() + 600000 }); }
   return v;
 }
-
 /* ---------- shared helpers ---------- */
 const nm = n => process.env.AI_PRIVACY === '1' ? String(n || '').trim().split(/\s+/)[0] : String(n || '');
 const people = async ids => (await db.query('SELECT id,name,company,position,band FROM connections WHERE id = ANY($1)', [(Array.isArray(ids) ? ids : []).map(Number).filter(Number.isInteger).slice(0, 12)])).rows;
