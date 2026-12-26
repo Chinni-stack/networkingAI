@@ -3,13 +3,14 @@
   const L = k => localStorage['ref_' + k] || '';
   const S = (k, v) => { localStorage['ref_' + k] = v; };
   const J = (k, fallback) => { try { return JSON.parse(localStorage.getItem('ref_' + k)) || fallback; } catch { return fallback; } };
-  const saveJ = (k, v) => localStorage.setItem('ref_' + k, JSON.stringify(v));
+  const saveJ = (k, v) => { try { localStorage.setItem('ref_' + k, JSON.stringify(v)); } catch {} };
 
   const DRAFTS = 'drafts';
   const SENT = 'sent';
   const HIST = 'hist_';
   const LAST = 'last_';
   const PAGE_SIZE = 5;
+  const MAX_RESUME_BYTES = 8 * 1024 * 1024; // must match RESUME_MAX_BYTES on the server
 
   const watchers = new Map();
   const stopAllWatchers = () => { watchers.forEach(t => clearInterval(t)); watchers.clear(); };
@@ -73,14 +74,45 @@
     .rf-mode-hint{font-size:12px;color:var(--mut);margin:-4px 0 10px}
     .rf-bulk{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
     .rf-bulk .sub{margin-right:auto}
+    .rf-resume-wrap{grid-column:1/-1}
+    .rf-resume-title{font-size:12.5px;font-weight:600;color:var(--mut);margin-bottom:5px}
+    .rf-resume-title span{font-weight:400}
+    .rf-resume-box{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px dashed var(--line);border-radius:8px;background:var(--surface)}
+    .rf-resume-info{font-size:12px;color:var(--mut);font-weight:500}
+    .rf-resume-info.ok{color:#16a34a;font-weight:600}
+    .rf-preview{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:10px 12px}
+    .rf-preview-label{font-size:11.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--mut);margin-bottom:6px}
+    .rf-preview-body{font-size:13.5px;line-height:1.55;color:var(--tx);word-break:break-word;white-space:normal}
+    .rf-preview-body a{color:var(--pri);text-decoration:underline;font-weight:600}
+    .rf-preview-body a:hover{opacity:.8}
+    .rf-dim{color:var(--mut);font-size:12.5px}
+    .rf-actions{display:flex;flex-wrap:wrap;gap:6px}
+    .rf-actions .btn{padding:5px 10px;font-size:12px}
+    .rf-links{display:flex;gap:6px;align-items:center}
     @media(max-width:700px){.rf-grid{grid-template-columns:1fr}}
   </style>`);
 
-  for (const sel of ['#nav', '#tabs']) $(sel).insertAdjacentHTML('beforeend', `<a href="#/referral" data-nav="referral">${I.mail}<span>Referrals</span></a>`);
+  for (const sel of ['#nav', '#tabs']) { const el = $(sel); if (el) el.insertAdjacentHTML('beforeend', `<a href="#/referral" data-nav="referral">${I.mail}<span>Referrals</span></a>`); }
   TITLES.referral = 'Referrals';
 
   const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const readAsDataURL = file => new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result);
+    fr.onerror = () => rej(new Error('Failed to read the file'));
+    fr.readAsDataURL(file);
+  });
+  const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : '#';
+
+  // Turn every URL in the text into a real, clickable hyperlink.
+  const linkify = text => String(text || '').split(/(https?:\/\/[^\s]+)/g).map((part, i) => {
+    if (i % 2 === 0) return esc(part).replace(/\n/g, '<br>');
+    const m = part.match(/^(.*?)([),.;:!?]+)?$/);
+    const url = m ? m[1] : part;
+    const tail = m && m[2] ? m[2] : '';
+    return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>${esc(tail)}`;
+  }).join('');
 
   pages.referral = async () => {
     stopAllWatchers();
@@ -92,14 +124,18 @@
 
     const drafts = J(DRAFTS, {});
     const sent = J(SENT, {});
-    const autoSend = L('autosend') === '1';
-    const autoChat = L('autochat') === '1';
     const rows = d.rows || [];
     let mode = L('mode') || 'referral';
     if (!MODES[mode]) mode = 'referral';
     let page = 1;
 
-    view().innerHTML = `<div class="hero"><div><h1>Referral messages</h1><p class="sub">AI drafts for your shortlisted people (up to 10). Pick a prompt mode, review each draft, and send it on LinkedIn.</p></div></div>
+    let resume = {
+      url: L('resume_url'),
+      name: L('resume_name'),
+      fileId: L('resume_file_id')
+    };
+
+    view().innerHTML = `<div class="hero"><div><h1>Referral messages</h1><p class="sub">AI drafts for your shortlisted people (up to 10). Upload your resume once — it is stored in Google Drive and a clickable link is added to every draft automatically. Pick a prompt mode, review each draft, and send it on LinkedIn.</p></div></div>
       ${!rows.length ? `<div class="card empty">No one shortlisted yet.<br><br><a class="btn pri" href="#/people">Go to People and star some</a></div>` : `
       <div class="card">
         <div class="rf-modes" id="rfModes">
@@ -107,15 +143,30 @@
         </div>
         <div class="rf-mode-hint" id="rfModeHint"></div>
         <div class="rf-grid">
-          <label>Your name<input id="rn" value="${esc(L('name'))}"></label>
+          <label>Your name<input id="rn" value="${esc(L('name'))}" autocomplete="name"></label>
           <label>Target / Goal<input id="rt" value="${esc(L('target'))}"></label>
+          <label>Email<input id="remail" type="email" value="${esc(L('email'))}" placeholder="you@example.com" autocomplete="email"></label>
+          <label>Mobile number<input id="rmobile" value="${esc(L('mobile'))}" placeholder="+91 98765 43210" autocomplete="tel"></label>
+          <label>Current company<input id="rcompany" value="${esc(L('company'))}" placeholder="e.g. Acme Corp"></label>
+          <label>Experience<input id="rexp" value="${esc(L('experience'))}" placeholder="e.g. 2 years"></label>
           <label class="rf-w">About you (1-3 lines, facts only)<textarea id="ra" rows="3">${esc(L('about'))}</textarea></label>
           <label>Tone<select id="rtone">${[['friendly', 'Friendly'], ['formal', 'Formal'], ['direct', 'Short and direct']].map(([v, l]) => `<option value="${v}" ${L('tone') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-          <div style="display:flex;align-items:flex-end;gap:8px"><button class="btn pri" id="rgo">Generate drafts</button><button class="btn" id="rsendall" ${configured ? '' : 'disabled'}>Send all via LinkedIn</button></div>
+          <div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap"><button class="btn pri" id="rgo">Generate drafts</button><button class="btn" id="rsendall" ${configured ? '' : 'disabled'}>Send all via LinkedIn</button></div>
+          <div class="rf-resume-wrap">
+            <div class="rf-resume-title">Resume <span>(uploaded to Google Drive — the link is added to every draft and every send)</span></div>
+            <div class="rf-resume-box">
+              <input type="file" id="rresume" accept=".pdf,.doc,.docx,.txt,.rtf" hidden>
+              <button type="button" class="btn sm" id="rresumeBtn">Upload resume</button>
+              <span class="rf-resume-info" id="rfResumeInfo">No resume attached</span>
+              <a class="btn sm" id="rfResumeOpen" target="_blank" rel="noopener" style="display:none">Open in Drive</a>
+              <button type="button" class="btn sm" id="rresumeRemove" style="display:none">Remove</button>
+            </div>
+          </div>
         </div>
         <div class="rf-flag">
-          <label><input type="checkbox" id="rf-autosend" ${autoSend ? 'checked' : ''} ${configured ? '' : 'disabled'}> Auto-send when drafts are ready</label>
-          <label><input type="checkbox" id="rf-autochat" ${autoChat ? 'checked' : ''} ${configured ? '' : 'disabled'}> Auto-reply to responses</label>
+          <label><input type="checkbox" id="rfContact"> Include contact details in drafts</label>
+          <label><input type="checkbox" id="rf-autosend" ${configured ? '' : 'disabled'}> Auto-send when drafts are ready</label>
+          <label><input type="checkbox" id="rf-autochat" ${configured ? '' : 'disabled'}> Auto-reply to responses</label>
         </div>
         ${configured ? '' : `<div class="rf-banner warn">LinkedIn sending is not configured on the server. Set UNIPILE_DSN, UNIPILE_ACCESS_TOKEN and UNIPILE_ACCOUNT_ID in <code>.env</code>, then restart the server. Copy + open profile still works.</div>`}
       </div>
@@ -131,318 +182,390 @@
 
     const byId = new Map(rows.map(r => [r.id, r]));
     const rowEl = id => $(`.rf[data-id="${id}"]`);
-    const taEl = id => rowEl(id) && rowEl(id).querySelector('textarea');
-    const statEl = id => rowEl(id) && rowEl(id).querySelector('[data-rstat]');
+    const taEl = id => { const r = rowEl(id); return r ? r.querySelector('textarea') : null; };
+    const statEl = id => { const r = rowEl(id); return r ? r.querySelector('[data-rstat]') : null; };
 
-    const personCtx = x => `${x.name}${x.position ? ' — ' + x.position : ''}${x.company ? ' at ' + x.company : ''}`;
-
+    const setStat = (id, text) => { const el = statEl(id); if (el) el.textContent = text; };
     const count = ta => {
       const c = ta.closest('.rf').querySelector('[data-cnt]');
       if (c) c.textContent = ta.value.trim() ? ta.value.trim().split(/\s+/).length + ' words' : '';
     };
-    const setStat = (id, text) => { const el = statEl(id); if (el) el.textContent = text; };
-    const saveDraft = (id, text) => {
-      drafts[id] = text;
-      saveJ(DRAFTS, drafts);
-      const ta = taEl(id);
-      if (ta) count(ta);
+    const saveDraft = (id, text) => { drafts[id] = text; saveJ(DRAFTS, drafts); const ta = taEl(id); if (ta) count(ta); };
+
+    // ============ Profile snapshot ============
+    const profile = () => ({
+      name: ($('#rn') && $('#rn').value || '').trim(),
+      email: ($('#remail') && $('#remail').value || '').trim(),
+      mobile: ($('#rmobile') && $('#rmobile').value || '').trim(),
+      company: ($('#rcompany') && $('#rcompany').value || '').trim(),
+      experience: ($('#rexp') && $('#rexp').value || '').trim(),
+      resumeName: resume.name || '',
+      resumeUrl: resume.url || '',
+      includeContact: !!($('#rfContact') && $('#rfContact').checked),
+    });
+
+    const saveProfile = () => {
+      S('name', ($('#rn').value || '').trim());
+      S('target', ($('#rt').value || '').trim());
+      S('email', ($('#remail').value || '').trim());
+      S('mobile', ($('#rmobile').value || '').trim());
+      S('company', ($('#rcompany').value || '').trim());
+      S('experience', ($('#rexp').value || '').trim());
+      S('about', ($('#ra').value || '').trim());
+      S('tone', $('#rtone').value);
+    };
+    ['rn', 'rt', 'remail', 'rmobile', 'rcompany', 'rexp', 'ra', 'rtone'].forEach(id => {
+      const el = $('#' + id);
+      if (el) el.addEventListener('change', saveProfile);
+    });
+
+    // ============ Auto-signature (contact details only — the resume link is added by the server) ============
+    const sigBlocks = {};
+    const buildSignature = p => {
+      const lines = [];
+      if (p.name) lines.push(p.name);
+      const cur = [];
+      if (p.company) cur.push(`Current: ${p.company}`);
+      if (p.experience) cur.push(`Experience: ${p.experience}`);
+      if (cur.length) lines.push(cur.join(' · '));
+      if (p.email) lines.push(`Email: ${p.email}`);
+      if (p.mobile) lines.push(`Mobile: ${p.mobile}`);
+      return lines.length ? `\n\n—\n${lines.join('\n')}` : '';
+    };
+    const applySignature = (text, id) => {
+      const p = profile();
+      if (!p.includeContact) { sigBlocks[id] = ''; return text; }
+      const prev = sigBlocks[id];
+      if (prev && text.includes(prev)) text = text.replace(prev, '');
+      const sig = buildSignature(p);
+      if (!sig) { sigBlocks[id] = ''; return text; }
+      const lc = text.toLowerCase();
+      const hasAll = (!p.email || lc.includes(p.email.toLowerCase())) &&
+                     (!p.mobile || lc.includes(p.mobile.toLowerCase()));
+      if (hasAll) { sigBlocks[id] = ''; return text; }
+      sigBlocks[id] = sig;
+      return text.trimEnd() + sig;
     };
 
-    // ============ Mode handling ============
-    const applyMode = (m) => {
-      mode = m;
-      S('mode', m);
-      $$('#rfModes .rf-mode').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
-      const meta = MODES[m];
-      $('#rfModeHint').textContent = `${meta.icon} ${meta.hint}`;
-      const rt = $('#rt');
-      const ra = $('#ra');
-      if (rt && !rt.value.trim()) rt.placeholder = meta.defaultTarget;
-      if (ra && !ra.value.trim()) ra.placeholder = meta.defaultAbout;
-      // Update placeholders always to reflect mode
-      if (rt) rt.placeholder = meta.defaultTarget;
-      if (ra) ra.placeholder = meta.defaultAbout;
-    };
-
-    $('#rfModes').onclick = e => {
-      const btn = e.target.closest('.rf-mode');
-      if (!btn) return;
-      applyMode(btn.dataset.mode);
-    };
-    applyMode(mode);
-
-    // ============ Render rows with pagination ============
-    const totalPages = () => Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-
-    const renderRows = () => {
-      const start = (page - 1) * PAGE_SIZE;
-      const slice = rows.slice(start, start + PAGE_SIZE);
-      const rl = $('#rl');
-      rl.innerHTML = slice.map(x => `<div class="card rf" data-id="${x.id}">
-        <div class="pt"><div class="pi"><b>${esc(x.name)}</b><small>${esc(x.position) || '-'} | ${esc(x.company) || '-'}</small></div><span class="tag">${esc(x.band)} yrs</span></div>
-        <textarea rows="7" placeholder="Click Generate drafts to write this message...">${esc(drafts[x.id] || '')}</textarea>
-        <div class="acts">
-          <button class="btn sm" data-rshort>Make shorter</button>
-          <button class="btn sm" data-rimprove>✨ Improve</button>
-          <button class="btn sm" data-rcheck>Check draft</button>
-          <button class="btn sm" data-rcopy>${I.copy || ''}Copy message</button>
-          ${x.url ? `<a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${I.link || ''}Open profile</a>` : ''}
-          <button class="btn sm" data-rsend ${configured ? '' : 'disabled'}>Send via LinkedIn</button>
-          <span class="sub" data-cnt></span>
-          <span class="rf-status" data-rstat></span>
-        </div></div>`).join('');
-
-      // Wire textarea events for newly rendered rows
-      $$('#rl textarea').forEach(ta => {
-        count(ta);
-        ta.oninput = () => {
-          count(ta);
-          const id = ta.closest('.rf').dataset.id;
-          drafts[id] = ta.value;
-          saveJ(DRAFTS, drafts);
-        };
-      });
-
-      // Restore sent status
-      rows.forEach(x => { if (sent[x.id]) setStat(x.id, '✓ Sent on LinkedIn'); });
-
-      // Update pagination UI
-      const tp = totalPages();
-      $('#rfPager').innerHTML = `
-        <span class="info">Page ${page} of ${tp} · ${rows.length} people</span>
-        <button class="btn sm" id="rfFirst" ${page === 1 ? 'disabled' : ''}>« First</button>
-        <button class="btn sm" id="rfPrevPage" ${page === 1 ? 'disabled' : ''}>‹ Prev</button>
-        ${Array.from({ length: tp }, (_, i) => i + 1).map(p => `<button class="btn sm ${p === page ? 'active' : ''}" data-page="${p}">${p}</button>`).join('')}
-        <button class="btn sm" id="rfNextPage" ${page === tp ? 'disabled' : ''}>Next ›</button>
-        <button class="btn sm" id="rfLast" ${page === tp ? 'disabled' : ''}>Last »</button>`;
-      $('#rfCount').textContent = `Showing ${slice.length} of ${rows.length} people`;
-
-      // Pagination events
-      const goto = p => { page = Math.min(tp, Math.max(1, p)); renderRows(); };
-      $('#rfFirst').onclick = () => goto(1);
-      $('#rfPrevPage').onclick = () => goto(page - 1);
-      $('#rfNextPage').onclick = () => goto(page + 1);
-      $('#rfLast').onclick = () => goto(tp);
-      $$('#rfPager button[data-page]').forEach(b => b.onclick = () => goto(Number(b.dataset.page)));
-
-      // Top prev/next
-      $('#rfPrev').onclick = () => goto(page - 1);
-      $('#rfNext').onclick = () => goto(page + 1);
-      $('#rfPrev').disabled = page === 1;
-      $('#rfNext').disabled = page === tp;
-    };
-
-    renderRows();
-
-    // ============ Send helpers ============
-    const sendOne = async (x) => {
-      const ta = taEl(x.id);
-      const text = ta ? ta.value.trim() : '';
-      if (!text) { setStat(x.id, '✗ No draft'); return false; }
-      if (sent[x.id]) { setStat(x.id, '✓ Sent on LinkedIn'); return true; }
-
-      setStat(x.id, 'Sending…');
-      try {
-        const r = await post('/messages/linkedin/send', { url: x.url, message: text });
-        sent[x.id] = { chatId: r.chatId || '', at: Date.now() };
-        saveJ(SENT, sent);
-        setStat(x.id, '✓ Sent on LinkedIn');
-        if (autoChat && r.chatId) startWatch(x.id, r.chatId);
-        return true;
-      } catch (e) {
-        setStat(x.id, '✗ ' + e.message);
-        return false;
-      }
-    };
-
-    const sendAll = async () => {
-      const btn = $('#rsendall');
-      if (!btn || btn.disabled) return;
-      const todo = rows.filter(x => {
-        const ta = taEl(x.id);
-        return ta && ta.value.trim() && !sent[x.id];
-      });
-      if (!todo.length) { toast('No unsent drafts. Generate drafts first.'); return; }
-      if (todo.length > 1 && !confirm(`Send ${todo.length} messages on LinkedIn? Each message goes from your account.`)) return;
-
-      btn.disabled = true;
-      btn.textContent = `Sending 0/${todo.length}…`;
-      let ok = 0;
-      for (let i = 0; i < todo.length; i++) {
-        const done = await sendOne(todo[i]);
-        if (done) ok++;
-        btn.textContent = `Sending ${i + 1}/${todo.length}…`;
-        if (i < todo.length - 1) await sleep(2500);
-      }
-      btn.disabled = false;
-      btn.textContent = 'Send all via LinkedIn';
-      toast(`Sent ${ok}/${todo.length} on LinkedIn.`);
-    };
-
-    // ============ Auto-reply watcher ============
-    function startWatch(id, chatId) {
-      if (!autoChat || !chatId || watchers.has(id)) return;
-      setStat(id, '✓ Sent — watching for replies…');
-      const timer = setInterval(async () => {
-        try {
-          const since = Number(localStorage['ref_' + LAST + id] || 0);
-          const r = await post('/messages/linkedin/check', { chatId, since });
-          if (!r.messages || !r.messages.length) return;
-
-          const hist = J(HIST + id, []);
-          r.messages.forEach(m => hist.push(m));
-          saveJ(HIST + id, hist);
-          localStorage['ref_' + LAST + id] = r.latest;
-
-          const hasInbound = r.messages.some(m => !m.fromMe);
-          if (!hasInbound) return;
-
-          setStat(id, '↩ Reply received — writing response…');
-          const out = await post('/messages/linkedin/reply', { chatId, history: hist });
-          if (out.stop) {
-            clearInterval(timer);
-            watchers.delete(id);
-            setStat(id, '✓ Conversation finished');
-            return;
-          }
-          if (out.sent) setStat(id, '✓ Sent — watching for replies…');
-        } catch (e) {
-          setStat(id, '⚠ ' + e.message);
-        }
-      }, 20000);
-      watchers.set(id, timer);
-    }
-
-    const autoSendNow = async () => {
-      if (!configured) return;
-      const ready = rows.filter(x => {
-        const ta = taEl(x.id);
-        return ta && ta.value.trim() && !sent[x.id];
-      });
-      if (ready.length) { await sleep(1200); await sendAll(); }
-    };
-
-    // ============ Button wiring ============
-    $('#rsendall').onclick = sendAll;
-
-    $('#rf-autosend').onchange = e => {
-      S('autosend', e.target.checked ? '1' : '');
-      if (e.target.checked) autoSendNow();
-    };
-    $('#rf-autochat').onchange = e => {
-      S('autochat', e.target.checked ? '1' : '');
-      if (e.target.checked) {
-        rows.forEach(x => { if (sent[x.id] && sent[x.id].chatId) startWatch(x.id, sent[x.id].chatId); });
+    // ============ Resume (Google Drive) ============
+    const renderResume = () => {
+      const info = $('#rfResumeInfo'), open = $('#rfResumeOpen'), rm = $('#rresumeRemove'), btn = $('#rresumeBtn');
+      if (!info) return;
+      if (resume.url) {
+        info.className = 'rf-resume-info ok';
+        info.textContent = '✓ ' + (resume.name || 'Resume') + ' — saved in Google Drive';
+        open.href = resume.url;
+        open.style.display = '';
+        rm.style.display = '';
+        btn.textContent = 'Replace resume';
       } else {
-        stopAllWatchers();
+        info.className = 'rf-resume-info';
+        info.textContent = 'No resume attached';
+        open.style.display = 'none';
+        rm.style.display = 'none';
+        btn.textContent = 'Upload resume';
       }
     };
 
-    $('#rl').onclick = async e => {
-      const row = e.target.closest('.rf');
-      if (!row) return;
-      const id = row.dataset.id;
-      const x = byId.get(id);
-      if (!x) return;
-      const ta = row.querySelector('textarea');
-
-      const copy = e.target.closest('[data-rcopy]');
-      if (copy) {
-        if (!ta.value.trim()) return toast('Generate a draft first');
-        try { await navigator.clipboard.writeText(ta.value); toast('Message copied. Paste it into LinkedIn.'); }
-        catch { toast('Copy failed'); }
-        return;
-      }
-
-      const send = e.target.closest('[data-rsend]');
-      if (send) {
-        send.disabled = true;
-        await sendOne(x);
-        send.disabled = false;
-        return;
-      }
-
-      const shorter = e.target.closest('[data-rshort]');
-      if (shorter) {
-        if (!ta.value.trim()) return toast('Generate a draft first');
-        shorter.disabled = true; setStat(id, 'Shortening…');
-        try {
-          const r = await post('/messages/linkedin/ai-shorten', { text: ta.value.trim() });
-          if (r.text) { ta.value = r.text; saveDraft(id, r.text); setStat(id, '✓ Shortened'); }
-        } catch (err) { setStat(id, '✗ ' + err.message); }
-        shorter.disabled = false;
-        return;
-      }
-
-      const improve = e.target.closest('[data-rimprove]');
-      if (improve) {
-        if (!ta.value.trim()) return toast('Generate a draft first');
-        improve.disabled = true; setStat(id, 'Improving…');
-        try {
-          const r = await post('/messages/linkedin/ai-improve', { text: ta.value.trim(), person: personCtx(x) });
-          if (r.text) { ta.value = r.text; saveDraft(id, r.text); setStat(id, '✓ Improved'); }
-        } catch (err) { setStat(id, '✗ ' + err.message); }
-        improve.disabled = false;
-        return;
-      }
-
-      const check = e.target.closest('[data-rcheck]');
-      if (check) {
-        if (!ta.value.trim()) return toast('Generate a draft first');
-        check.disabled = true; setStat(id, 'Checking…');
-        try {
-          const r = await post('/messages/linkedin/ai-check', { text: ta.value.trim(), person: personCtx(x) });
-          if (r.ok) setStat(id, '✓ Looks good');
-          else setStat(id, '⚠ ' + (r.issues?.join(' • ') || 'Issues found'));
-        } catch (err) { setStat(id, '✗ ' + err.message); }
-        check.disabled = false;
-        return;
+    $('#rresumeBtn').onclick = () => $('#rresume').click();
+    $('#rresume').onchange = async e => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      if (f.size > MAX_RESUME_BYTES) return toast('Resume is too large (max 8 MB).', 'err');
+      const info = $('#rfResumeInfo');
+      info.className = 'rf-resume-info';
+      info.textContent = 'Uploading to Google Drive…';
+      try {
+        const dataUrl = await readAsDataURL(f);
+        const r = await post('/messages/resume/upload', { filename: f.name, mime_type: f.type || '', data: dataUrl });
+        resume = { url: r.url || '', name: r.name || f.name, fileId: r.fileId || '' };
+        S('resume_url', resume.url);
+        S('resume_name', resume.name);
+        S('resume_file_id', resume.fileId);
+        renderResume();
+        toast('Resume saved to Google Drive — it will be linked in every message.', 'ok');
+      } catch (err) {
+        info.className = 'rf-resume-info';
+        info.textContent = 'Upload failed';
+        toast(err.message || 'Could not upload the resume', 'err');
       }
     };
+    $('#rresumeRemove').onclick = () => {
+      resume = { url: '', name: '', fileId: '' };
+      S('resume_url', ''); S('resume_name', ''); S('resume_file_id', '');
+      renderResume();
+      toast('Resume link removed', 'ok');
+    };
 
-    // ============ Generate drafts ============
-    $('#rgo').onclick = async () => {
-      const f = { name: $('#rn').value, target: $('#rt').value, about: $('#ra').value };
-      const tone = $('#rtone').value;
-      Object.entries(f).forEach(([k, v]) => S(k, v));
-      S('tone', tone);
+    // ============ Modes ============
+    const setHint = () => {
+      const m = MODES[mode];
+      const h = $('#rfModeHint'), t = $('#rt'), a = $('#ra');
+      if (h) h.textContent = m ? m.hint : '';
+      if (t && m) t.placeholder = m.defaultTarget;
+      if (a && m) a.placeholder = m.defaultAbout;
+    };
+    $('#rfModes').addEventListener('click', e => {
+      const b = e.target.closest('[data-mode]');
+      if (!b) return;
+      mode = b.dataset.mode;
       S('mode', mode);
+      $$('#rfModes .rf-mode').forEach(x => x.classList.toggle('active', x.dataset.mode === mode));
+      setHint();
+    });
+
+    // ============ Flags ============
+    const initFlag = (id, key, def) => {
+      const el = $('#' + id);
+      if (!el) return;
+      const saved = localStorage['ref_' + key];
+      el.checked = saved === undefined ? def : saved === '1';
+      el.addEventListener('change', () => S(key, el.checked ? '1' : '0'));
+    };
+    initFlag('rfContact', 'include_contact', true);
+    initFlag('rf-autosend', 'autosend', false);
+    initFlag('rf-autochat', 'autochat', false);
+
+    // ============ Draft card ============
+    const card = p => {
+      const band = p.band ? ` <span class="tag">${esc(p.band)} yrs</span>` : '';
+      return `<div class="card rf" data-id="${p.id}">
+        <div class="pt">
+          <div><strong>${esc(p.name || 'Unknown')}</strong>${p.position ? ` <span class="sub">— ${esc(p.position)}</span>` : ''}${p.company ? ` <span class="sub">at ${esc(p.company)}</span>` : ''}${band}</div>
+          <div class="rf-links"><a class="btn sm" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener">Open profile</a></div>
+        </div>
+        <textarea data-draft rows="7" placeholder="Your message will appear here…"></textarea>
+        <div class="rf-meta"><span class="rf-status" data-cnt></span><span class="rf-status" data-rstat></span></div>
+        <div class="rf-preview">
+          <div class="rf-preview-label">Preview — links are clickable</div>
+          <div class="rf-preview-body" data-preview><span class="rf-dim">Nothing to preview yet.</span></div>
+        </div>
+        <div class="rf-actions">
+          <button class="btn sm" data-act="gen">Regenerate</button>
+          <button class="btn sm" data-act="copy">Copy</button>
+          <button class="btn sm" data-act="shorter">Shorter</button>
+          <button class="btn sm" data-act="formal">More formal</button>
+          <button class="btn sm" data-act="friendly">Friendlier</button>
+          <button class="btn pri sm" data-act="send" ${configured ? '' : 'disabled'}>Send on LinkedIn</button>
+        </div>
+      </div>`;
+    };
+
+    const preview = id => {
+      const r = rowEl(id);
+      const pv = r && r.querySelector('[data-preview]');
+      const ta = taEl(id);
+      if (!pv || !ta) return;
+      const v = ta.value.trim();
+      pv.innerHTML = v ? linkify(v) : '<span class="rf-dim">Nothing to preview yet.</span>';
+    };
+
+    const render = () => {
+      const total = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+      if (page > total) page = total;
+      if (page < 1) page = 1;
+      const slice = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+      $('#rl').innerHTML = slice.map(card).join('');
+      slice.forEach(p => {
+        const ta = taEl(p.id);
+        if (!ta) return;
+        ta.value = drafts[p.id] || '';
+        ta.addEventListener('input', () => { drafts[p.id] = ta.value; saveJ(DRAFTS, drafts); count(ta); preview(p.id); });
+        count(ta);
+        preview(p.id);
+      });
+
+      $('#rfPager').innerHTML = total > 1
+        ? `<span class="info">Page ${page} of ${total}</span>` + Array.from({ length: total }, (_, i) => `<button class="btn sm${i + 1 === page ? ' active' : ''}" data-pg="${i + 1}">${i + 1}</button>`).join('')
+        : '';
+      $('#rfCount').textContent = `${rows.length} shortlisted${rows.length > PAGE_SIZE ? ` · page ${page} of ${total}` : ''}`;
+      $('#rfPrev').disabled = page <= 1;
+      $('#rfNext').disabled = page >= total;
+    };
+
+    const goPage = n => { page = Math.max(1, Math.min(Math.ceil(rows.length / PAGE_SIZE), n)); render(); };
+    $('#rfPrev').onclick = () => goPage(page - 1);
+    $('#rfNext').onclick = () => goPage(page + 1);
+    $('#rfPager').addEventListener('click', e => { const b = e.target.closest('[data-pg]'); if (b) goPage(Number(b.dataset.pg)); });
+
+    // ============ Generate ============
+    async function generate(ids) {
+      const name = ($('#rn').value || '').trim();
+      const target = ($('#rt').value || '').trim();
+      if (!name || !target) return toast('Enter your name and the target/goal.', 'err');
+      saveProfile();
 
       const btn = $('#rgo');
-      btn.disabled = true;
-      btn.textContent = 'Writing...';
+      const old = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = 'Generating…'; }
       try {
-        const r = await api('/messages/draft', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ids: rows.map(x => x.id), sender: f, tone, mode }),
+        const r = await post('/messages/draft', {
+          ids,
+          tone: $('#rtone').value,
+          mode,
+          resumeUrl: resume.url || '',
+          resumeName: resume.name || '',
+          sender: {
+            name, target,
+            about: ($('#ra').value || '').trim(),
+            email: ($('#remail').value || '').trim(),
+            mobile: ($('#rmobile').value || '').trim(),
+            company: ($('#rcompany').value || '').trim(),
+            experience: ($('#rexp').value || '').trim(),
+          },
         });
-        (r.drafts || []).forEach(m => {
-          const ta = taEl(m.id);
-          if (ta) {
-            ta.value = m.message;
-            count(ta);
-            drafts[m.id] = m.message;
+
+        const got = new Map((r.drafts || []).map(x => [Number(x.id), x.message]));
+        for (const p of rows) {
+          const m = got.get(p.id);
+          if (m) {
+            let t = applySignature(m, p.id);
+            // Safety net: the resume link must always be present.
+            if (resume.url && !t.includes(resume.url)) t = t.trimEnd() + `\n\nResume: ${resume.url}`;
+            drafts[p.id] = t;
           }
-        });
+        }
         saveJ(DRAFTS, drafts);
-        toast('Drafts ready. Review before sending.');
-        if (autoSend) autoSendNow();
+        render();
+
+        if (got.size) {
+          toast(`${got.size} draft${got.size === 1 ? '' : 's'} ready`, 'ok');
+          if (L('autosend') === '1' && configured) sendAll();
+        } else {
+          toast('No drafts came back. Try again.', 'err');
+        }
       } catch (e) {
-        toast(e.message);
+        toast(e.message || 'Could not generate drafts', 'err');
       } finally {
-        btn.disabled = false;
-        btn.textContent = 'Generate drafts';
+        if (btn) { btn.disabled = false; btn.textContent = old || 'Generate drafts'; }
       }
-    };
+    }
 
-    if (autoSend) autoSendNow();
-    if (autoChat) rows.forEach(x => { if (sent[x.id] && sent[x.id].chatId) startWatch(x.id, sent[x.id].chatId); });
+    // ============ Refine ============
+    const REFINE = { shorter: 'shorter', formal: 'formal', friendly: 'friendly' };
+    async function refine(id, instruction) {
+      const ta = taEl(id);
+      if (!ta || !ta.value.trim()) return toast('Generate a draft first.', 'err');
+      setStat(id, 'Refining…');
+      try {
+        const r = await post('/messages/refine', { text: ta.value, instruction });
+        let t = String(r.message || '').trim();
+        if (!t) throw new Error('The AI returned an empty answer.');
+        if (resume.url && !t.includes(resume.url)) t = t.trimEnd() + `\n\nResume: ${resume.url}`;
+        ta.value = t;
+        saveDraft(id, t);
+        preview(id);
+        setStat(id, 'Refined');
+      } catch (e) {
+        setStat(id, 'Refine failed');
+        toast(e.message || 'Could not refine the draft', 'err');
+      }
+    }
+
+    // ============ Send ============
+    async function sendOne(id, quiet) {
+      if (!configured) { if (!quiet) toast('LinkedIn sending is not configured on the server.', 'err'); return false; }
+      const p = byId.get(id);
+      const ta = taEl(id);
+      if (!p || !ta) return false;
+      const text = ta.value.trim();
+      if (!text) { if (!quiet) toast('Generate a draft first.', 'err'); return false; }
+
+      setStat(id, 'Sending…');
+      try {
+        const r = await post('/messages/linkedin/send', { url: p.url, message: text, profile: profile(), attachments: [] });
+        saveDraft(id, text);
+        sent[id] = { chatId: r.chatId || '', at: Date.now(), name: p.name };
+        saveJ(SENT, sent);
+        setStat(id, 'Sent ✓');
+        if (r.chatId) watch(id);
+        if (!quiet) toast(`Sent to ${p.name}`, 'ok');
+        return true;
+      } catch (e) {
+        setStat(id, 'Failed: ' + (e.message || 'send error'));
+        if (!quiet) toast(e.message || 'Could not send the message', 'err');
+        return false;
+      }
+    }
+
+    async function sendAll() {
+      if (!configured) return toast('LinkedIn sending is not configured on the server.', 'err');
+      const list = rows.filter(p => (drafts[p.id] || '').trim());
+      if (!list.length) return toast('Generate drafts first.', 'err');
+      const btn = $('#rsendall');
+      const old = btn.textContent;
+      btn.disabled = true;
+      let ok = 0;
+      for (let i = 0; i < list.length; i++) {
+        btn.textContent = `Sending ${i + 1}/${list.length}…`;
+        if (await sendOne(list[i].id, true)) ok++;
+        await sleep(2200);
+      }
+      btn.textContent = old;
+      btn.disabled = false;
+      toast(`Sent ${ok} of ${list.length} messages.`, ok ? 'ok' : 'err');
+    }
+
+    // ============ Reply watcher ============
+    function watch(id) {
+      const s = sent[id];
+      if (!s || !s.chatId || watchers.has(id)) return;
+      const t = setInterval(async () => {
+        try {
+          const since = Number(L(LAST + id) || 0);
+          const r = await post('/messages/linkedin/check', { chatId: s.chatId, since });
+          if (r.latest) S(LAST + id, String(r.latest));
+          const incoming = (r.messages || []).filter(m => !m.fromMe && m.text);
+          if (!incoming.length) return;
+
+          setStat(id, 'Reply received');
+          if (L('autochat') !== '1') return;
+
+          const hist = J(HIST + id, []).concat(incoming.map(m => ({ fromMe: false, text: m.text })));
+          saveJ(HIST + id, hist.slice(-20));
+
+          const rep = await post('/messages/linkedin/reply', { chatId: s.chatId, history: hist });
+          if (rep && rep.sent) {
+            saveJ(HIST + id, hist.concat({ fromMe: true, text: rep.message }).slice(-20));
+            setStat(id, 'Auto-replied');
+          }
+        } catch { /* keep polling */ }
+      }, 20000);
+      watchers.set(id, t);
+    }
+
+    // ============ Event delegation on the list ============
+    $('#rl').addEventListener('click', async e => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      const row = btn.closest('.rf');
+      if (!row) return;
+      const id = Number(row.dataset.id);
+      const act = btn.dataset.act;
+
+      if (act === 'gen') return generate([id]);
+      if (act === 'copy') {
+        const ta = taEl(id);
+        if (!ta || !ta.value.trim()) return toast('Nothing to copy yet.', 'err');
+        try { await navigator.clipboard.writeText(ta.value); toast('Copied', 'ok'); }
+        catch { toast('Could not copy. Select the text and copy manually.', 'err'); }
+        return;
+      }
+      if (act === 'send') return sendOne(id);
+      if (REFINE[act]) return refine(id, REFINE[act]);
+    });
+
+    $('#rgo').onclick = () => generate(rows.map(r => r.id));
+    $('#rsendall').onclick = sendAll;
+
+    // ============ Init ============
+    setHint();
+    renderResume();
+    render();
+
+    // Re-open watchers for messages sent earlier in this browser.
+    Object.keys(sent).forEach(id => { if (sent[id] && sent[id].chatId) watch(Number(id)); });
   };
-
-  window.addEventListener('hashchange', () => {
-    if (!location.hash.startsWith('#/referral')) stopAllWatchers();
-  });
-
-  if (location.hash.startsWith('#/referral')) route();
 })();
