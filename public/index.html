@@ -6,6 +6,150 @@
   <title>Networking Intelligence</title>
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/extra.css">
+
+  <!-- ============================================================
+       ADDED: Floating Action Buttons styles + top-bar tweaks
+       (original CSS above is untouched)
+       ============================================================ -->
+  <style>
+    /* ---- Hide top search bar & push theme toggle to top-right ---- */
+    .top .gs { display: none !important; }
+    .top #theme { margin-left: auto; }
+
+    /* ---- Shared hidden helper ---- */
+    .ni-hidden { display: none !important; }
+
+    /* ---- Floating Action Buttons ---- */
+    .ni-fab-cluster {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 70;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 12px;
+      font-family: Inter, -apple-system, system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+    }
+    .ni-fab-list {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+      transform-origin: bottom right;
+      transition: opacity .22s ease, transform .22s ease;
+    }
+    .ni-fab-cluster.collapsed .ni-fab-list {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px) scale(.9);
+    }
+    .ni-fab-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .ni-fab-btn {
+      width: 46px;
+      height: 46px;
+      padding: 0;
+      border-radius: 50%;
+      border: 0;
+      background: #38bdf8;
+      color: #06121e;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, .32), 0 0 0 1px rgba(255, 255, 255, .12);
+      transition: transform .15s, background .15s, box-shadow .15s;
+    }
+    .ni-fab-btn:hover {
+      transform: translateY(-2px) scale(1.05);
+      background: #7dd3fc;
+    }
+    .ni-fab-btn:active {
+      transform: translateY(0) scale(.98);
+    }
+    .ni-fab-btn.on {
+      background: #0284c7;
+      color: #fff;
+      box-shadow: 0 0 0 2px #38bdf8, 0 4px 14px rgba(0, 0, 0, .4);
+    }
+    .ni-fab-btn svg { width: 20px; height: 20px; }
+
+    .ni-fab-toggle {
+      width: 46px;
+      height: 46px;
+      padding: 0;
+      border-radius: 50%;
+      border: 1px solid #38bdf8;
+      background: #0f1b2b;
+      color: #38bdf8;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+      transition: background .15s, transform .15s;
+    }
+    .ni-fab-toggle:hover {
+      background: #1e2d40;
+      transform: translateY(-2px);
+    }
+    .ni-fab-toggle svg {
+      width: 18px;
+      height: 18px;
+      transition: transform .22s ease;
+    }
+    .ni-fab-cluster.collapsed .ni-fab-toggle svg {
+      transform: rotate(180deg);
+    }
+
+    .ni-fab-toast {
+      position: fixed;
+      right: 90px;
+      bottom: 90px;
+      z-index: 71;
+      background: #1d283a;
+      color: #f1f5f9;
+      border: 1px solid #38bdf8;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .2s;
+      max-width: 240px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+      font-family: Inter, -apple-system, system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+    }
+    .ni-fab-toast.show { opacity: 1; }
+
+    /* Mobile / tablet: lift FABs above the bottom tabbar & shrink slightly */
+    @media (max-width: 960px) {
+      .ni-fab-cluster {
+        right: 16px;
+        bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+        gap: 10px;
+      }
+      .ni-fab-btn, .ni-fab-toggle { width: 44px; height: 44px; }
+      .ni-fab-btn svg { width: 18px; height: 18px; }
+      .ni-fab-toast {
+        right: 76px;
+        bottom: calc(148px + env(safe-area-inset-bottom, 0px));
+      }
+      /* Make sure theme toggle stays top-right on mobile too */
+      .top { flex-wrap: nowrap; }
+      .top .brand.m { flex: 1 1 auto; min-width: 0; }
+      .top #theme { flex: none; }
+    }
+    @media (max-width: 520px) {
+      .ni-fab-btn, .ni-fab-toggle { width: 42px; height: 42px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ni-fab-cluster * { transition: none !important; }
+    }
+  </style>
 </head>
 <body>
   <div class="app">
@@ -16,6 +160,13 @@
     </aside>
 
     <div class="content">
+      <!-- ============================================================
+           Top bar:
+             - Search input kept in the DOM (hidden via CSS) so any
+               app.js listeners bound to #gs / #sicon keep working.
+             - Dark mode button (#theme) is pushed to the top-right
+               via `.top #theme { margin-left: auto }`.
+           ============================================================ -->
       <header class="top">
         <div class="brand m"><span class="mark" id="mark2"></span><span>Networking Intelligence</span></div>
         <label class="gs"><span id="sicon"></span><input id="gs" type="search" placeholder="Search people, companies, roles…" aria-label="Search"></label>
@@ -28,6 +179,49 @@
   <nav class="tabbar" id="tabs" aria-label="Tabs"></nav>
   <div id="toast" role="status" aria-live="polite"></div>
 
+  <!-- ============================================================
+       Floating Action Buttons (order matches screenshot)
+            [💬 chat]                     ← top-right
+            [🔍+ search]  [📊 hr]         ← second row
+            [⌄ toggle]                    ← master collapse/expand
+       Each button redirects to its respective page.
+       ============================================================ -->
+  <div class="ni-fab-cluster" id="niFabCluster" aria-label="Quick actions">
+    <div class="ni-fab-list" id="niFabList">
+      <div class="ni-fab-row">
+        <button type="button" class="ni-fab-btn" data-ni-fab="chat" aria-label="Assistant chat" title="Assistant chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+          </svg>
+        </button>
+      </div>
+      <div class="ni-fab-row">
+        <button type="button" class="ni-fab-btn" data-ni-fab="search" aria-label="Smart search" title="Smart search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            <line x1="11" y1="8" x2="11" y2="14"/>
+            <line x1="8" y1="11" x2="14" y2="11"/>
+          </svg>
+        </button>
+        <button type="button" class="ni-fab-btn" data-ni-fab="hr" aria-label="HR Dashboard" title="HR Dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="20" x2="18" y2="10"/>
+            <line x1="12" y1="20" x2="12" y2="4"/>
+            <line x1="6"  y1="20" x2="6"  y2="14"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <button type="button" class="ni-fab-toggle" id="niFabToggle" aria-label="Toggle quick actions" aria-expanded="true" title="Toggle quick actions">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="6 9 12 15 18 9"/>
+      </svg>
+    </button>
+  </div>
+
+  <div class="ni-fab-toast" id="niFabToast" role="status" aria-live="polite"></div>
+
   <!-- Libraries (app.js needs Chart and Papa) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
@@ -36,11 +230,224 @@
   <script src="js/app.js"></script>
   <script src="js/referral.js"></script>
   <script src="js/loader.js?v=2"></script>
-  <script src="js/best.js"></script>
   <script src="js/resume.js?v=2"></script>
   <script src="js/assistant.js?v=1"></script>
   <script src="js/smart-search.js?v=1"></script>
   <script src="js/hr-dashboard.js"></script>
   <script src="js/ai-features.js"></script>
+
+  <!-- ============================================================
+       FAB logic + safety net for the hidden search bar
+       ============================================================ -->
+  <script>
+    (function () {
+      "use strict";
+
+      /* ---------- FAB config ---------- */
+      var FAB_CONFIG = {
+        chat: {
+          keywords: ["assistant", "chat", "ai assistant"],
+          handlers: ["openAssistant", "toggleAssistant", "showAssistant", "openChat"],
+          fallbackHash: "#assistant",
+          label: "Assistant",
+          excludeExact: []
+        },
+        search: {
+          keywords: ["smart search", "smart-search", "smart_search"],
+          handlers: ["openSmartSearch", "openSearch", "focusSearch"],
+          fallbackHash: "#smart-search",
+          label: "Smart Search",
+          excludeExact: []
+        },
+        hr: {
+          keywords: ["hr dashboard", "hr-dashboard", "hr_dashboard", "hr"],
+          handlers: ["openHrDashboard", "openHRDashboard", "showHrDashboard", "showHRDashboard"],
+          fallbackHash: "#hr-dashboard",
+          label: "HR Dashboard",
+          excludeExact: ["dashboard"]
+        }
+      };
+
+      var HIDE_IN_TABBAR = false;
+
+      var cluster = document.getElementById("niFabCluster");
+      var toggle  = document.getElementById("niFabToggle");
+      var toast   = document.getElementById("niFabToast");
+      if (!cluster) return;
+
+      var fabLinks = { chat: [], search: [], hr: [] };
+      var toastTimer = null;
+
+      /* ---------- helpers ---------- */
+      function norm(s) { return (s || "").toString().trim().toLowerCase(); }
+      function escapeRegExp(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+      function matchKeyword(text, kw) {
+        kw = norm(kw);
+        if (!kw) return false;
+        if (kw.length <= 3) {
+          return new RegExp("\\b" + escapeRegExp(kw) + "\\b").test(text);
+        }
+        return text.indexOf(kw) !== -1;
+      }
+
+      function matches(el, cfg) {
+        var txt  = norm(el.textContent);
+        var href = norm((el.getAttribute("href") || "").replace(/^#\/?/, ""));
+        var dp   = norm(el.getAttribute("data-page") || el.getAttribute("data-route") || "");
+
+        var excl = cfg.excludeExact || [];
+        for (var i = 0; i < excl.length; i++) {
+          if (txt === norm(excl[i])) return false;
+        }
+        for (var j = 0; j < cfg.keywords.length; j++) {
+          var k = cfg.keywords[j];
+          if (matchKeyword(txt, k) || matchKeyword(href, k) || matchKeyword(dp, k)) return true;
+        }
+        return false;
+      }
+
+      function allNavLinks() {
+        return Array.prototype.slice.call(
+          document.querySelectorAll(
+            "#nav a, #nav button, .side nav a, .side nav button, #tabs a, #tabs button, .tabbar a, .tabbar button"
+          )
+        );
+      }
+
+      function showToast(msg) {
+        if (!toast) return;
+        toast.textContent = msg;
+        toast.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 2000);
+      }
+
+      /* ---------- hide duplicates from LEFT sidebar ---------- */
+      function hideDuplicates() {
+        Object.keys(FAB_CONFIG).forEach(function (type) {
+          var cfg = FAB_CONFIG[type];
+          var found = [];
+          allNavLinks().forEach(function (el) {
+            if (!matches(el, cfg)) return;
+            found.push(el);
+            var inSide = !!el.closest(".side, #nav");
+            var inTabs = !!el.closest("#tabs, .tabbar");
+            if (inSide || (HIDE_IN_TABBAR && inTabs)) {
+              el.classList.add("ni-hidden");
+              el.setAttribute("aria-hidden", "true");
+              el.setAttribute("tabindex", "-1");
+            }
+          });
+          fabLinks[type] = found;
+        });
+        syncActive();
+      }
+
+      /* ---------- redirect to the respective page ---------- */
+      function navigateTo(type) {
+        var cfg = FAB_CONFIG[type];
+        if (!cfg) return false;
+
+        var links = fabLinks[type] || [];
+        for (var i = 0; i < links.length; i++) {
+          try { links[i].click(); return true; } catch (e) { /* try next */ }
+        }
+
+        var fnNames = (cfg.handlers || []).concat(["setPage", "navigate", "go", "showPage", "routeTo"]);
+        for (var j = 0; j < fnNames.length; j++) {
+          var fn = window[fnNames[j]];
+          if (typeof fn === "function") {
+            try { fn(cfg.keywords[0]); return true; } catch (e) { /* ignore */ }
+          }
+        }
+        if (window.app && typeof window.app === "object") {
+          var appFns = ["go", "navigate", "setPage", "showPage", "route"];
+          for (var k = 0; k < appFns.length; k++) {
+            if (typeof window.app[appFns[k]] === "function") {
+              try { window.app[appFns[k]](cfg.keywords[0]); return true; } catch (e) { /* ignore */ }
+            }
+          }
+        }
+        if (cfg.fallbackHash) {
+          location.hash = cfg.fallbackHash;
+          return true;
+        }
+        return false;
+      }
+
+      /* ---------- active state sync ---------- */
+      function syncActive() {
+        Object.keys(FAB_CONFIG).forEach(function (type) {
+          var links = fabLinks[type] || [];
+          var active = links.some(function (el) {
+            return el.classList.contains("on") ||
+                   el.classList.contains("active") ||
+                   el.getAttribute("aria-current") === "page";
+          });
+          if (!active) {
+            var h = norm(location.hash);
+            if (h) {
+              active = FAB_CONFIG[type].keywords.some(function (k) { return matchKeyword(h, k); });
+            }
+          }
+          var btn = cluster.querySelector('[data-ni-fab="' + type + '"]');
+          if (btn) btn.classList.toggle("on", active);
+        });
+      }
+
+      /* ---------- wire buttons ---------- */
+      if (toggle) {
+        toggle.addEventListener("click", function () {
+          var collapsed = cluster.classList.toggle("collapsed");
+          toggle.setAttribute("aria-expanded", String(!collapsed));
+          showToast(collapsed ? "Quick actions hidden" : "Quick actions shown");
+        });
+      }
+
+      cluster.querySelectorAll(".ni-fab-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var type = btn.dataset.niFab;
+          var cfg  = FAB_CONFIG[type];
+          var ok   = navigateTo(type);
+
+          if (ok) {
+            showToast("Opening " + (cfg ? cfg.label : type) + "…");
+            if (window.innerWidth <= 960) {
+              cluster.classList.add("collapsed");
+              if (toggle) toggle.setAttribute("aria-expanded", "false");
+            }
+          } else {
+            showToast("Could not open " + (cfg ? cfg.label : type));
+          }
+          setTimeout(syncActive, 80);
+        });
+      });
+
+      /* ---------- re-hide if app.js re-renders nav ---------- */
+      var navEl  = document.getElementById("nav");
+      var tabsEl = document.getElementById("tabs");
+      var observer = new MutationObserver(function () { hideDuplicates(); });
+      if (navEl)  observer.observe(navEl,  { childList: true, subtree: true });
+      if (tabsEl) observer.observe(tabsEl, { childList: true, subtree: true });
+
+      window.addEventListener("hashchange", syncActive);
+      window.addEventListener("popstate", syncActive);
+
+      /* ---------- initial run ---------- */
+      hideDuplicates();
+      setTimeout(hideDuplicates, 300);
+      setTimeout(hideDuplicates, 1200);
+
+      /* ---------- safety net: if any script tries to .focus()
+         the hidden search input, force-hide it again (it's already
+         display:none via CSS, so this just keeps focus from
+         scrolling/opening on mobile keyboards) ---------- */
+      var gs = document.getElementById("gs");
+      if (gs) {
+        gs.addEventListener("focus", function () { gs.blur(); });
+      }
+    })();
+  </script>
 </body>
 </html>
