@@ -25,7 +25,7 @@ router.post('/import', h(async (q, s) => {
     // Keep a copy of the current rows, one per URL, before replacing them.
     await c.query(`CREATE TEMP TABLE old_rows ON COMMIT DROP AS
       SELECT DISTINCT ON (url) * FROM connections WHERE url<>'' ORDER BY url, (company<>'' OR position<>'') DESC`);
-    await c.query('TRUNCATE connections RESTART IDENTITY');
+        await c.query('TRUNCATE connections RESTART IDENTITY CASCADE');
     await c.query(`INSERT INTO connections(name,url,email,company,position,connected_on,yoe,yoe_source,band,domain,is_ai,is_product)
       SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::date[],$7::numeric[],$8::text[],$9::text[],$10::text[],$11::bool[],$12::bool[])`,
       [k(x => x.name), k(x => x.url), k(x => x.email), k(x => x.company), k(x => x.position), k(x => x.on), k(x => x.yoe), k(x => x.src), k(x => x.band), k(x => x.domain), k(x => x.ai), k(x => x.prod)]);

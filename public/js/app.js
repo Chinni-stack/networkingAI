@@ -889,6 +889,12 @@ async function companyPage(name) {
 /* ================================================================
    IMPORT PAGE
    ================================================================ */
+/* ================================================================
+   IMPORT PAGE
+   ================================================================ */
+/* ================================================================
+   IMPORT PAGE (with built-in delete-data modal — 100% self-contained)
+   ================================================================ */
 function importPage() {
   view().innerHTML = `
     <div class="hero u-stagger">
@@ -906,8 +912,17 @@ function importPage() {
     <div class="card" style="margin-top:16px">
       <h3>How to get your file</h3>
       <p class="sub" style="margin:6px 0 0">LinkedIn → Settings &amp; Privacy → Data privacy → Get a copy of your data → Connections. Download, unzip, and upload <b>Connections.csv</b>.</p>
+    </div>
+
+    <div class="card" style="margin-top:20px;border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.04)">
+      <h3 style="color:#ef4444;display:flex;align-items:center;gap:8px;margin-bottom:6px">⚠️ Danger zone</h3>
+      <p class="sub" style="margin:0 0 12px">Permanently remove all imported connections from the database AND clear your profile, drafts, resume link, and sent history from this browser. This cannot be undone.</p>
+      <button class="btn" id="deleteAllDataBtn" type="button" style="border-color:rgba(239,68,68,.55);color:#ef4444;background:transparent;font-weight:700">
+        🗑️ Delete all my data
+      </button>
     </div>`;
 
+  /* ---------- Existing CSV import handler ---------- */
   const run = file => {
     const r = new FileReader();
     r.onload = async () => {
@@ -932,6 +947,7 @@ function importPage() {
     };
     r.readAsText(file);
   };
+
   const f = $('#f'), drop = $('#drop');
   if (f) f.onchange = e => e.target.files[0] && run(e.target.files[0]);
   if (drop) ['dragover', 'dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => {
@@ -939,6 +955,115 @@ function importPage() {
     drop.classList.toggle('over', ev === 'dragover');
     if (ev === 'drop' && e.dataTransfer.files[0]) run(e.dataTransfer.files[0]);
   }));
+
+  /* ================================================================
+     DELETE ALL DATA — fully inline, no external function
+     ================================================================ */
+  const delBtn = document.getElementById('deleteAllDataBtn');
+  if (delBtn) {
+    delBtn.addEventListener('click', function () {
+      /* Remove any leftover modal from a previous click */
+      const old = document.getElementById('deleteModal');
+      if (old) old.remove();
+
+      /* Build the modal */
+      const modal = document.createElement('div');
+      modal.id = 'deleteModal';
+      modal.style.cssText =
+        'position:fixed;inset:0;z-index:99999;' +
+        'background:rgba(2,6,23,0.75);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);' +
+        'display:grid;place-items:center;padding:16px;';
+
+      modal.innerHTML =
+        '<div style="width:min(460px,100%);background:#0f172a;border:1px solid #1e293b;border-radius:16px;padding:24px;' +
+        'box-shadow:0 30px 80px rgba(0,0,0,0.55);color:#e2e8f0;font-family:Inter,system-ui,sans-serif;">' +
+
+          '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">' +
+            '<span style="font-size:24px;">⚠️</span>' +
+            '<h2 style="margin:0;font-size:18px;font-weight:800;color:#f1f5f9;">Delete all data?</h2>' +
+          '</div>' +
+
+          '<p style="margin:0 0 12px;color:#94a3b8;font-size:13.5px;line-height:1.55;">This will permanently remove:</p>' +
+          '<ul style="margin:0 0 16px;padding-left:20px;color:#94a3b8;font-size:13px;line-height:1.8;">' +
+            '<li>All imported connections from the database</li>' +
+            '<li>Your shortlist (starred people)</li>' +
+            '<li>Profile data (name, target, email, phone, company, experience)</li>' +
+            '<li>Voice-agent drafts, sent history, resume link, saved settings</li>' +
+          '</ul>' +
+
+          '<p style="margin:0 0 8px;font-size:13px;color:#cbd5e1;">Type <b style="color:#ef4444;letter-spacing:.05em;">DELETE</b> to confirm:</p>' +
+          '<input id="deleteConfirmInput" type="text" autocomplete="off" placeholder="Type DELETE to confirm" ' +
+          'style="width:100%;box-sizing:border-box;background:#1e293b;border:1px solid #334155;border-radius:8px;' +
+          'padding:10px 12px;font:inherit;font-size:14px;color:#e2e8f0;outline:0;margin-bottom:16px;">' +
+
+          '<div style="display:flex;gap:8px;justify-content:flex-end;">' +
+            '<button id="deleteCancelBtn" type="button" style="padding:9px 16px;border-radius:8px;border:1px solid #334155;' +
+            'background:#1e293b;color:#cbd5e1;font:inherit;font-weight:600;cursor:pointer;">Cancel</button>' +
+            '<button id="deleteConfirmBtn" type="button" disabled style="padding:9px 18px;border-radius:8px;border:0;' +
+            'background:#ef4444;color:#fff;font:inherit;font-weight:700;cursor:pointer;opacity:.5;">Delete everything</button>' +
+          '</div>' +
+
+        '</div>';
+
+      document.body.appendChild(modal);
+
+      const input      = modal.querySelector('#deleteConfirmInput');
+      const confirmBtn = modal.querySelector('#deleteConfirmBtn');
+      const cancelBtn  = modal.querySelector('#deleteCancelBtn');
+
+      /* Enable confirm button only when exact "DELETE" is typed */
+      input.addEventListener('input', function () {
+        const ok = input.value === 'DELETE';
+        confirmBtn.disabled = !ok;
+        confirmBtn.style.opacity = ok ? '1' : '.5';
+        confirmBtn.style.cursor = ok ? 'pointer' : 'not-allowed';
+      });
+
+      input.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' && !confirmBtn.disabled) confirmBtn.click();
+        if (ev.key === 'Escape') modal.remove();
+      });
+
+      cancelBtn.addEventListener('click', function () { modal.remove(); });
+
+      confirmBtn.addEventListener('click', async function () {
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'Deleting…';
+        try {
+          /* 1) Delete from DB */
+          const r = await api('/data', { method: 'DELETE' });
+
+          /* 2) Wipe localStorage: ref_* + pv */
+          Object.keys(localStorage)
+            .filter(function (k) { return k.startsWith('ref_') || k === 'pv'; })
+            .forEach(function (k) { localStorage.removeItem(k); });
+
+          /* 3) Close modal + toast */
+          modal.remove();
+          const n = Number(r.deleted || 0);
+          if (typeof toast === 'function') {
+            toast('Deleted ' + n.toLocaleString() + ' connection' + (n === 1 ? '' : 's') + ' and cleared all local data', 'success');
+          }
+
+          /* 4) Go home + reload so everything starts clean */
+          setTimeout(function () {
+            location.hash = '#/';
+            location.reload();
+          }, 1200);
+        } catch (e) {
+          if (typeof toast === 'function') toast(e.message || 'Could not delete data', 'error');
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = 'Delete everything';
+        }
+      });
+
+      setTimeout(function () { input.focus(); }, 60);
+
+      /* Backdrop click + ESC close */
+      modal.addEventListener('click', function (ev) { if (ev.target === modal) modal.remove(); });
+      modal.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') modal.remove(); });
+    });
+  }
 }
 
 /* ================================================================
@@ -1026,3 +1151,120 @@ async function route() {
 
 addEventListener('hashchange', route);
 route();
+
+/* ================================================================
+   DELETE-ALL-DATA MODAL — attached to window so scope can never break
+   ================================================================ */
+window.openDeleteModal = function openDeleteModal() {
+  document.getElementById('deleteModal')?.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'deleteModal';
+  modal.style.cssText = `
+    position: fixed; inset: 0; z-index: 99999;
+    background: rgba(2, 6, 23, 0.75);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    display: grid; place-items: center;
+    padding: 16px;
+  `;
+  modal.innerHTML = `
+    <div style="
+      width: min(460px, 100%);
+      background: var(--surface, #0f172a);
+      border: 1px solid var(--line, #1e293b);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 30px 80px rgba(0,0,0,0.55);
+      color: var(--tx, #e2e8f0);
+      font-family: inherit;
+    ">
+      <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
+        <span style="font-size: 24px;">⚠️</span>
+        <h2 style="margin: 0; font-size: 18px; font-weight: 800;">Delete all data?</h2>
+      </div>
+      <p style="margin: 0 0 12px; color: var(--mut, #94a3b8); font-size: 13.5px; line-height: 1.55;">
+        This will permanently remove:
+      </p>
+      <ul style="margin: 0 0 16px; padding-left: 20px; color: var(--mut, #94a3b8); font-size: 13px; line-height: 1.8;">
+        <li>All imported connections from the database</li>
+        <li>Your shortlist (starred people)</li>
+        <li>Profile data (name, target, email, phone, company, experience)</li>
+        <li>Voice-agent drafts, sent history, resume link, saved settings</li>
+      </ul>
+      <p style="margin: 0 0 8px; font-size: 13px;">
+        Type <b style="color: #ef4444; letter-spacing: .05em;">DELETE</b> to confirm:
+      </p>
+      <input id="deleteConfirmInput" type="text" autocomplete="off" autocapitalize="characters"
+        style="
+          width: 100%;
+          box-sizing: border-box;
+          background: var(--soft, #1e293b);
+          border: 1px solid var(--line, #1e293b);
+          border-radius: 8px;
+          padding: 10px 12px;
+          font: inherit;
+          color: var(--tx, #e2e8f0);
+          outline: 0;
+          margin-bottom: 16px;
+        "
+        placeholder="Type DELETE to confirm">
+      <div style="display: flex; gap: 8px; justify-content: flex-end;">
+        <button class="btn" id="deleteCancelBtn" type="button">Cancel</button>
+        <button class="btn" id="deleteConfirmBtn" type="button" disabled
+          style="background: #ef4444; border-color: #ef4444; color: #fff; font-weight: 700;">
+          Delete everything
+        </button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const input      = modal.querySelector('#deleteConfirmInput');
+  const confirmBtn = modal.querySelector('#deleteConfirmBtn');
+  const cancelBtn  = modal.querySelector('#deleteCancelBtn');
+
+  input.oninput = () => { confirmBtn.disabled = input.value !== 'DELETE'; };
+
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !confirmBtn.disabled) confirmBtn.click();
+    if (e.key === 'Escape') modal.remove();
+  };
+
+  cancelBtn.onclick = () => modal.remove();
+
+  confirmBtn.onclick = async () => {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Deleting…';
+    try {
+      const r = await api('/data', { method: 'DELETE' });
+
+      Object.keys(localStorage)
+        .filter(k => k.startsWith('ref_') || k === 'pv')
+        .forEach(k => localStorage.removeItem(k));
+
+      modal.remove();
+      const n = Number(r.deleted || 0);
+      if (typeof toast === 'function') {
+        toast(`Deleted ${n.toLocaleString()} connection${n === 1 ? '' : 's'} and cleared all local data`, 'success');
+      }
+
+      setTimeout(() => {
+        location.hash = '#/';
+        location.reload();
+      }, 1200);
+    } catch (e) {
+      if (typeof toast === 'function') toast(e.message || 'Could not delete data', 'error');
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = 'Delete everything';
+    }
+  };
+
+  setTimeout(() => input.focus(), 60);
+  modal.addEventListener('click', (ev) => { if (ev.target === modal) modal.remove(); });
+  modal.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') modal.remove(); });
+};
+
+/* expose as a named function too, for safety */
+window.openDeleteModal = window.openDeleteModal;
+console.log('[app] openDeleteModal registered:', typeof window.openDeleteModal);

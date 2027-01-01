@@ -6,51 +6,49 @@ require('./db'); // loads .env — keep this BEFORE any route file that reads pr
 
 const app = express();
 
-// Render (and most PaaS) run behind a reverse proxy; trust it so req.ip / req.protocol are correct.
 app.set('trust proxy', 1);
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Body parsers
-//   Must come BEFORE every route that reads req.body (including the auth OTP
-//   endpoints). 300mb is intentionally huge so base64-encoded resume PDFs
-//   can be sent through /api/messages/linkedin/send without a 413.
-// ─────────────────────────────────────────────────────────────────────────────
 app.use(express.json({ limit: '300mb' }));
 app.use(express.urlencoded({ extended: true, limit: '300mb' }));
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Phone OTP login
-//   Registered before other routes and before the SPA catch-all, per the
-//   original requirement. Because express.json() is above, req.body is
-//   already populated for OTP POST endpoints.
-// ─────────────────────────────────────────────────────────────────────────────
+/* ────────────────────────────────────────────────────────────────
+   INTERNAL VOICE BYPASS
+   Allows lib/voice-tools.js to call /api/messages/* from localhost
+   without a session cookie. Set INTERNAL_VOICE_TOKEN in .env.
+   Must run BEFORE routes/auth.js.
+   ──────────────────────────────────────────────────────────────── */
+app.use((req, res, next) => {
+  const bypass = process.env.INTERNAL_VOICE_TOKEN;
+  if (!bypass) return next();
+  const sent = req.headers['x-internal-voice-token'];
+  const remote = req.ip || req.socket.remoteAddress || '';
+  const isLocal = /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(remote);
+  if (isLocal && sent === bypass) {
+    req.user = req.user || { id: 'voice-agent', email: 'voice@internal' };
+    req.auth = req.auth || { user: req.user, internal: true };
+  }
+  next();
+});
+/* ──────────────────────────────────────────────────────────────── */
+
 app.use(require('./routes/auth'));
 
-// ─────────────────────────────────────────────────────────────────────────────
-// API routers
-//   Mount the MORE-SPECIFIC path first so /api does not swallow /api/messages/*.
-// ─────────────────────────────────────────────────────────────────────────────
 app.use('/api/messages', require('./routes/messages'));
+
+/* ---------- VOICE: router + WebSocket attach ---------- */
+const { router: voiceRouter, attachVoiceWebSocket } = require('./routes/voice');
+app.use('/api/voice', voiceRouter);
+/* ------------------------------------------------------ */
+app.use('/api/data', require('./routes/data'));
+
 app.use('/api', require('./routes/api'));
 
-// Unknown /api paths must return JSON 404, never the SPA index.html.
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Health check (Render / uptime monitors)
-// ─────────────────────────────────────────────────────────────────────────────
 app.get('/healthz', (req, res) => res.json({ ok: true, uptime: process.uptime() }));
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Static assets (index.html, JS, CSS, images)
-// ─────────────────────────────────────────────────────────────────────────────
 app.use(express.static(path.join(__dirname, 'public')));
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SPA catch-all for non-API GET requests.
-//   Using app.use() + method check works on both Express 4 and Express 5.
-//   (The old app.get('*', ...) throws "Missing parameter name" on Express 5.)
-// ─────────────────────────────────────────────────────────────────────────────
 const indexFile = path.join(__dirname, 'public', 'index.html');
 app.use((req, res, next) => {
   if (req.method !== 'GET') return next();
@@ -58,11 +56,6 @@ app.use((req, res, next) => {
   res.sendFile(indexFile, (err) => { if (err) next(err); });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Central error handler — must be LAST and take 4 arguments.
-//   Turns body-parser and route errors into the JSON shape the frontend
-//   already expects ({ error: "..." }).
-// ─────────────────────────────────────────────────────────────────────────────
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   console.error('[server error]', err);
@@ -75,8 +68,7 @@ app.use((err, req, res, next) => {
   res.status(err.status || 500).json({ error: err.message || 'Server error' });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Listen
-// ─────────────────────────────────────────────────────────────────────────────
 const port = process.env.PORT || 3000;
-app.listen(port, () => console.log(`Running on port ${port}`));
+
+const server = app.listen(port, () => console.log(`Running on port ${port}`));
+attachVoiceWebSocket(server);

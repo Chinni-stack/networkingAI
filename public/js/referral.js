@@ -449,6 +449,7 @@
               <span class="rf-kbd" title="Shortcut">⌘↵</span>
             </button>
             <button class="btn" id="rsendall" ${configured ? '' : 'disabled'}>Send all via LinkedIn</button>
+<button class="btn" id="rsaveprofile" title="Save your name + target so the voice agent can generate drafts">💾 Save profile</button>
           </div>
 
           <div class="rf-resume-wrap">
@@ -553,19 +554,56 @@
     });
 
     const saveProfile = () => {
-      S('name', ($('#rn').value || '').trim());
-      S('target', ($('#rt').value || '').trim());
-      S('email', ($('#remail').value || '').trim());
-      S('mobile', ($('#rmobile').value || '').trim());
-      S('company', ($('#rcompany').value || '').trim());
-      S('experience', ($('#rexp').value || '').trim());
-      S('about', ($('#ra').value || '').trim());
-      S('tone', $('#rtone').value);
-    };
-    ['rn', 'rt', 'remail', 'rmobile', 'rcompany', 'rexp', 'ra', 'rtone'].forEach(id => {
-      const el = $('#' + id);
-      if (el) el.addEventListener('change', saveProfile);
-    });
+  S('name', ($('#rn').value || '').trim());
+  S('target', ($('#rt').value || '').trim());
+  S('email', ($('#remail').value || '').trim());
+  S('mobile', ($('#rmobile').value || '').trim());
+  S('company', ($('#rcompany').value || '').trim());
+  S('experience', ($('#rexp').value || '').trim());
+  S('about', ($('#ra').value || '').trim());
+  S('tone', $('#rtone').value);
+  /* NEW: notify the voice agent so it re-sends context to the server */
+  try {
+    window.dispatchEvent(new CustomEvent('voice:profile-saved', {
+      detail: {
+        name: ($('#rn').value || '').trim(),
+        target: ($('#rt').value || '').trim(),
+      },
+    }));
+  } catch {}
+};
+    /* Save on blur + save on input (debounced) so voice agent picks up typed values
+   even before the user leaves the field */
+let __saveTimer = null;
+const scheduleSave = () => { clearTimeout(__saveTimer); __saveTimer = setTimeout(saveProfile, 400); };
+
+['rn', 'rt', 'remail', 'rmobile', 'rcompany', 'rexp', 'ra', 'rtone'].forEach(id => {
+  const el = $('#' + id);
+  if (!el) return;
+  el.addEventListener('change', saveProfile);
+  el.addEventListener('input', scheduleSave);
+});
+
+/* Explicit "Save profile" button — placed next to "Generate drafts" */
+const __saveBtn = $('#rsaveprofile');
+if (__saveBtn) {
+  __saveBtn.onclick = () => {
+    saveProfile();
+    toast('Profile saved — voice agent will use these details', 'success');
+  };
+}
+
+/* One-time: if user already has a profile in localStorage, ensure voice agent
+   gets it as soon as this page loads (even before they click anything) */
+if (L('name') && L('target')) {
+  setTimeout(() => {
+    try {
+      window.dispatchEvent(new CustomEvent('voice:profile-saved', {
+        detail: { name: L('name'), target: L('target') },
+      }));
+    } catch {}
+  }, 100);
+}
 
     /* 7. Auto-signature (unchanged) */
     const sigBlocks = {};
@@ -1008,33 +1046,60 @@
        REPLY WATCHER
        ================================================================ */
     function watch(id) {
-      const s = sent[id];
-      if (!s || !s.chatId || watchers.has(id)) return;
-      const t = setInterval(async () => {
-        try {
-          const since = Number(L(LAST + id) || 0);
-          const r = await post('/messages/linkedin/check', { chatId: s.chatId, since });
-          if (r.latest) S(LAST + id, String(r.latest));
-          const incoming = (r.messages || []).filter(m => !m.fromMe && m.text);
-          if (!incoming.length) return;
+  const s = sent[id];
+  if (!s || !s.chatId || watchers.has(id)) return;
 
-          setStat(id, 'Reply received');
-          setPill(id, 'replied', 'sent');
-          if (L('autochat') !== '1') return;
+  let failures = 0;
 
-          const hist = J(HIST + id, []).concat(incoming.map(m => ({ fromMe: false, text: m.text })));
-          saveJ(HIST + id, hist.slice(-20));
+  const t = setInterval(async () => {
+    try {
+      const since = Number(L(LAST + id) || 0);
+      const r = await post('/messages/linkedin/check', { chatId: s.chatId, since });
 
-          const rep = await post('/messages/linkedin/reply', { chatId: s.chatId, history: hist });
-          if (rep && rep.sent) {
-            saveJ(HIST + id, hist.concat({ fromMe: true, text: rep.message }).slice(-20));
-            setStat(id, 'Auto-replied');
-            setPill(id, 'auto-replied ✓', 'sent');
-          }
-        } catch { /* keep polling */ }
-      }, 20000);
-      watchers.set(id, t);
+      /* Chat deleted/not found → stop polling + clean up stale entry */
+      if (r && r.notFound) {
+        console.log(`[referral] chat ${s.chatId} not found — stopping watcher for ${id}`);
+        clearInterval(t);
+        watchers.delete(id);
+        delete sent[id];
+        saveJ(SENT, sent);
+        return;
+      }
+
+      failures = 0; // any successful response resets the counter
+      if (r.latest) S(LAST + id, String(r.latest));
+
+      const incoming = (r.messages || []).filter(m => !m.fromMe && m.text);
+      if (!incoming.length) return;
+
+      setStat(id, 'Reply received');
+      setPill(id, 'replied', 'sent');
+      if (L('autochat') !== '1') return;
+
+      const hist = J(HIST + id, []).concat(
+        incoming.map(m => ({ fromMe: false, text: m.text }))
+      );
+      saveJ(HIST + id, hist.slice(-20));
+
+      const rep = await post('/messages/linkedin/reply', { chatId: s.chatId, history: hist });
+      if (rep && rep.sent) {
+        saveJ(HIST + id, hist.concat({ fromMe: true, text: rep.message }).slice(-20));
+        setStat(id, 'Auto-replied');
+        setPill(id, 'auto-replied ✓', 'sent');
+      }
+    } catch (err) {
+      failures++;
+      /* After 3 consecutive failures, stop polling (network issues don't spam forever) */
+      if (failures >= 3) {
+        console.log(`[referral] stopping watcher for ${id} after 3 consecutive failures`);
+        clearInterval(t);
+        watchers.delete(id);
+      }
     }
+  }, 20000);
+
+  watchers.set(id, t);
+}
 
     /* ================================================================
        EVENT DELEGATION
